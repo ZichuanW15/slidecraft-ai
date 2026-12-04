@@ -1,40 +1,46 @@
 ﻿# SlideCraft AI
 
-基于 Anna App SDK 的 AI 演示文稿工具。当前第一阶段实现：输入需求、Mock AI 生成结构化 JSON、校验、页面预览。
+基于 Anna App SDK 的 AI 演示文稿工具。输入需求后，通过 Anna `llm.complete` 生成结构化页面；用户可预览、编辑、切换主题并导出可编辑 PPTX。
 
-## 功能与限制
+## 功能
 
-支持主题、受众、页数、语言和风格输入；仅点击生成时调用 AI。显示加载与错误状态，可手动重试；显示本次会话请求数及已返回的 token/CU 用量。Mock fixture 固定为 5 页，不随输入变化。
-
-尚未完成手动编辑、多模板排版、主题切换、可编辑 PPTX 导出、真实 staging 测试与发布。
+- 输入主题、受众、页数（2–12）、语言和演示主题。只有点击生成时才调用 AI。
+- 校验 AI 返回的 JSON，检测页数、标题、要点长度；失败后提示并允许手动重试。
+- 六种排版：封面、要点、双栏、对比、流程、总结。可以逐页切换排版。
+- 页面列表、实时预览、手动编辑标题与要点。
+- 三种主题：暖光、深海、暮紫。主题切换不调用 AI。
+- 使用 PptxGenJS 在浏览器内导出由文本和形状组成的可编辑 PPTX。
 
 ## 架构
 
-schema 4 UI-only App，无 Executa、独立后端或数据库。`bundle/` 为静态资源。AI 只负责内容；本地代码校验 JSON 并安全呈现文本。后续预览与 PPTX 导出将共用页面模型。
+schema 4 UI-only App，无 Executa、独立后端或数据库。`bundle/` 为上传到 Anna 的静态资源。`presentation.mjs` 定义页面模型、校验、布局和导出；`app.js` 负责 Anna SDK 与交互。预览和导出共用布局类型及主题配置。`bundle/vendor/` 内含 PptxGenJS 浏览器 bundle，避免运行时请求外部 CDN。
 
-## 运行与测试
+## 本地运行
 
-需要 Node.js 22+、npm、uv。Windows PowerShell 可使用 `npm.cmd` 避免脚本执行限制：
+需要 Node.js 22+、npm、uv。Windows PowerShell 可使用 `npm.cmd`：
 
 ```powershell
 npm.cmd install
-.\node_modules\.bin\anna-app.cmd doctor
-.\node_modules\.bin\anna-app.cmd validate --strict
+npm.cmd test
+npm.cmd run validate
 .\node_modules\.bin\anna-app.cmd dev --mock-llm fixtures/replies.jsonl
 ```
 
-打开 http://localhost:5180/。首次运行需下载官方 Python runtime。若账号目录不可写，可把 `UV_CACHE_DIR`、`UV_TOOL_DIR`、`UV_PYTHON_INSTALL_DIR` 指向工作区内目录。
+打开 http://localhost:5180/。首次运行需下载官方 Python runtime。若账号目录不可写，可将 `UV_CACHE_DIR`、`UV_TOOL_DIR`、`UV_PYTHON_INSTALL_DIR` 指向工作区内目录。
+
+Mock fixture 固定返回 5 页，因此本地 Mock 测试时页数设为 **5**。CLI 0.1.71 使用 `--mock-llm`，不是文档中的 `--llm mock`。
 
 ## 额度策略
 
-默认 Mock；实际 CLI 0.1.71 使用 `--mock-llm`，不是文档中的 `--llm mock`。每次请求最大 1800 输出 token，关闭 thinking，不自动重试。页面加载和预览不调用 AI。真实调用须经用户确认。
+默认 Mock，真实 AI 调用须经用户确认。生成请求最多 2400 输出 token，关闭 thinking，不自动重试；页面加载、编辑、主题切换和导出均不调用 AI。界面显示本次会话请求数，以及成功响应提供的 token/CU 用量。
 
-## 验证记录
+## 测试状态与限制
 
-- `validate --strict` 通过。
-- Mock harness 显示 `llm bridge mock`；dashboard 和 bundle HTTP 返回 200。
-- 浏览器交互因访问端不可用尚未验证；真实 staging 未测试。
+- `npm test` 检查输出校验、六种布局、三种主题的 PPTX 内容和浏览器 bundle 生成 Blob。
+- `anna-app validate --strict` 通过；Mock harness 已启动并加载静态资源。
+- 已在本地 Anna Mock harness 的浏览器页面点击生成，显示 5 页、页面列表、编辑区和 0 CU 用量。编辑与下载的实际界面操作仍待验证；Anna staging 真实 AI 和 iframe 下载也未验证。
+- 页面内容只在当前会话内存中，刷新会丢失。长文本在某些布局中可能溢出；尚无自动排版分页。
 
 ## 关联与发布
 
-GitHub：<https://github.com/ZichuanW15/slidecraft-ai>。远端 Anna App 原名 `ppt helper`、slug `my-app-helper`；关联前需确认现状，避免重复创建。CLI 提供 `apps list`、`apps rename-slug`、`apps push`、`apps cut`、`apps submit-review`。发布前需登录 staging、确认 bundle_ready 并完成实际平台测试。凭证不得提交 Git。
+GitHub：<https://github.com/ZichuanW15/slidecraft-ai>。远端 Anna App 的当前 name/slug 待确认；关联前需避免重复创建。CLI 提供 `apps list`、`apps rename-slug`、`apps push`、`apps cut`、`apps submit-review`。发布前需登录 staging、确认 bundle_ready 并在真实平台测试。凭证不得提交 Git。
