@@ -9,20 +9,18 @@
 <body>
   <header><div class="brand"><img src="./assets/slidecraft-logo.svg" alt="" width="42" height="42"><strong>SlideCraft <em>AI</em></strong></div><span id="connection">正在连接 Anna…</span></header>
   <main>
-    <section class="controls">
-      <div class="eyebrow">YOUR PRESENTATION STUDIO</div>
-      <h1>让想法，<span>成为精彩演示。</span></h1>
-      <form id="requirements">
-        <label>主题 <input id="topic" required maxlength="120" placeholder="例如：校园可持续发展计划"></label>
-        <label>目标受众 <input id="audience" required maxlength="80" value="普通听众"></label>
-        <label>页数 <input id="count" type="number" min="2" max="12" value="5" required></label>
-        <label>语言 <select id="language"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
-        <label>演示主题 <select id="style"><option value="anna">暖光</option><option value="midnight">深海</option><option value="violet">暮紫</option></select></label>
-        <button id="generate" disabled>生成内容</button>
-      </form>
-      <p id="status" role="status">等待连接</p>
-      <p class="hint">仅点击“生成内容”才调用 Anna AI。本地 Mock 模式不消耗额度。</p>
-      <p id="usage">本次会话：0 次调用</p>
+    <section class="controls chat-sidebar" aria-label="AI 演示助手">
+      <div class="chat-sidebar-heading"><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div><h1>✦ AI 演示助手</h1></div><button id="new-deck" type="button" hidden>新建</button></div>
+      <details id="generation-settings" class="generation-settings"><summary>演示设置 <span>受众、页数、语言、主题</span></summary>
+        <div class="settings-grid">
+          <label>目标受众 <input id="audience" maxlength="80" value="普通听众"></label>
+          <label>页数 <input id="count" type="number" min="2" max="12" value="5"></label>
+          <label>语言 <select id="language"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
+          <label>视觉主题 <select id="style"><option value="anna">暖光</option><option value="midnight">深海</option><option value="violet">暮紫</option></select></label>
+        </div>
+      </details>
+      <div id="chat-history" class="chat-history" aria-live="polite"><p class="chat-message assistant">告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。</p></div>
+      <div class="chat-composer"><form id="chat-form"><label class="sr-only" for="chat-input">给 AI 的指令</label><textarea id="chat-input" rows="3" maxlength="400" placeholder="例如：制作一份校园可持续发展计划演示文稿" required></textarea><button id="chat-send" type="submit" disabled>生成演示文稿</button></form><p id="status" role="status">等待连接</p><p id="usage">本次会话：0 次请求</p><p class="chat-note">发送指令才会调用 Anna AI；本地 Mock 不消耗额度。</p></div>
     </section>
     <section class="workspace" aria-label="幻灯片预览">
       <div class="slide-list"><div class="panel-title">页面列表</div><nav id="slides" aria-label="页面列表"></nav></div>
@@ -41,13 +39,6 @@
       </div>
     </section>
   </main>
-  <button id="chat-toggle" class="chat-toggle" type="button">✦ AI 修改</button>
-  <aside id="chat-panel" class="chat-panel" hidden aria-label="AI 修改助手">
-    <div class="chat-header"><strong>✦ SlideCraft 助手</strong><button id="chat-close" type="button" aria-label="关闭对话框">×</button></div>
-    <div id="chat-history" class="chat-history" aria-live="polite"><p class="chat-message assistant">生成演示文稿后，告诉我想改哪一页、哪些文字或排版。我会直接修改当前作品。</p></div>
-    <form id="chat-form"><textarea id="chat-input" rows="3" maxlength="400" placeholder="例如：把第 1 页标题改成更有吸引力的说法" required></textarea><button id="chat-send" type="submit">发送修改指令</button></form>
-    <p class="chat-note">发送一次指令会调用一次 Anna AI；本地 Mock 不消耗额度。</p>
-  </aside>
   <script src="./vendor/pptxgen.bundle.js"></script>
   <script type="module" src="./app.js"></script>
 </body>

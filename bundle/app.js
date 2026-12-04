@@ -7,6 +7,7 @@ let anna;
 let deck = [];
 let selected = 0;
 let selectedElement = null;
+let currentTopic = '';
 let calls = 0;
 let tokens = 0;
 let quota = 0;
@@ -54,9 +55,9 @@ function renderList() {
 function renderEditor() {
   $('canvas-tools').hidden = !deck.length;
   $('export').disabled = !deck.length;
+  renderElementEditor();
   if (!deck.length) return;
   $('edit-layout').value = deck[selected].layout;
-  renderElementEditor();
 }
 function renderAll() { renderList(); renderPreview(); renderEditor(); }
 function currentElement() { return deck[selected]?.elements.find(element => element.id === selectedElement); }
@@ -192,7 +193,7 @@ $('export').addEventListener('click', async () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${$('topic').value.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 60) || 'SlideCraft'}.pptx`;
+    link.download = `${currentTopic.replace(/[\\/:*?"<>|]/g, '-').slice(0, 60) || 'SlideCraft'}.pptx`;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     $('status').textContent = 'PPTX 已生成；请检查浏览器下载。';
@@ -208,13 +209,23 @@ function appendChat(text, who) {
   $('chat-history').scrollTop = $('chat-history').scrollHeight;
   return line;
 }
-$('chat-toggle').addEventListener('click', () => { $('chat-panel').hidden = false; $('chat-input').focus(); });
-$('chat-close').addEventListener('click', () => { $('chat-panel').hidden = true; });
+function updateChatMode() {
+  $('chat-send').textContent = deck.length ? '发送修改指令' : '生成演示文稿';
+  $('chat-input').placeholder = deck.length ? '例如：把第 1 页标题改得更有吸引力' : '例如：制作一份校园可持续发展计划演示文稿';
+  $('new-deck').hidden = !deck.length;
+}
+$('new-deck').addEventListener('click', () => {
+  deck = []; selected = 0; selectedElement = null; currentTopic = ''; chatTurns.length = 0;
+  renderAll(); updateChatMode();
+  $('status').textContent = '输入新主题后发送，即可生成演示文稿。';
+  appendChat('已准备新演示文稿。请告诉我主题。', 'assistant');
+  $('chat-input').focus();
+});
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const instruction = $('chat-input').value.trim();
   if (!instruction) return;
-  if (!deck.length) { appendChat('请先生成演示文稿，再发送修改指令。', 'assistant'); return; }
+  if (!deck.length) { await generateDeck(instruction); return; }
   appendChat(instruction, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在分析并修改页面…', 'assistant');
   $('chat-send').disabled = true;
@@ -246,13 +257,13 @@ $('chat-form').addEventListener('submit', async event => {
   }
 });
 
-$('requirements').addEventListener('submit', async event => {
-  event.preventDefault();
-  const topic = $('topic').value.trim();
+async function generateDeck(topic) {
   const audience = $('audience').value.trim();
   const count = Number($('count').value);
-  if (!topic || !audience || !Number.isInteger(count) || count < 2 || count > 12) { $('status').textContent = '请填写主题、受众，并选择 2–12 页。'; return; }
-  $('generate').disabled = true;
+  if (!topic || topic.length > 120 || !audience || !Number.isInteger(count) || count < 2 || count > 12) { $('status').textContent = '请输入 120 字以内的主题、受众，并选择 2–12 页。'; $('generation-settings').open = true; return; }
+  appendChat(topic, 'user'); $('chat-input').value = '';
+  const pending = appendChat('正在生成演示文稿…', 'assistant');
+  $('chat-send').disabled = true;
   $('status').textContent = '正在生成，请稍候…';
   calls++;
   try {
@@ -269,25 +280,28 @@ $('requirements').addEventListener('submit', async event => {
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     deck = normalizeSlides(JSON.parse(json), count);
     deck.forEach(slide => syncElements(slide, true));
+    currentTopic = topic;
     chatTurns.length = 0;
     selected = 0;
     selectedElement = null;
     renderAll();
+    updateChatMode();
     $('status').textContent = `已生成 ${deck.length} 页。可以编辑、切换主题并导出。`;
+    pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
     tokens += reply.usage?.totalTokens || 0;
     quota += reply._meta?.quotaConsumed || 0;
-  } catch (error) { $('status').textContent = `生成失败：${error.message}。请手动重试。`; }
+  } catch (error) { $('status').textContent = `生成失败：${error.message}。请手动重试。`; pending.textContent = $('status').textContent; }
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
-    $('generate').disabled = false;
+    $('chat-send').disabled = false;
   }
-});
+}
 
 try {
   anna = await AnnaAppRuntime.connect();
   $('connection').textContent = 'Anna 已连接';
-  $('status').textContent = '填写需求后点击生成。';
-  $('generate').disabled = false;
+  $('status').textContent = '输入主题并发送，即可生成演示文稿。';
+  $('chat-send').disabled = false;
 } catch (error) {
   $('connection').textContent = '连接失败';
   $('status').textContent = `无法连接 Anna：${error.message}`;
