@@ -21,8 +21,8 @@
       </details>
       <div id="chat-history" class="chat-history" aria-live="polite"><p class="chat-message assistant">告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。</p></div>
       <div class="chat-composer">
-        <div id="source-controls" class="source-controls"><label class="source-upload" for="source-file">＋ 添加资料（PDF / Word / PPTX / 文本）</label><input id="source-file" type="file" accept=".pdf,.docx,.pptx,.txt,.md" hidden><details id="source-details" hidden><summary id="source-summary">已提取资料</summary><label for="source-preview">提取的文字（可修改后再生成）</label><textarea id="source-preview" rows="5" maxlength="16000"></textarea><button id="remove-source" type="button">移除资料</button></details></div>
-        <form id="chat-form"><label class="sr-only" for="chat-input">给 AI 的指令</label><textarea id="chat-input" rows="3" maxlength="400" placeholder="例如：制作一份校园可持续发展计划演示文稿" required></textarea><button id="chat-send" type="submit" disabled>生成演示文稿</button></form><p id="status" role="status">等待连接</p><p id="usage">本次会话：0 次请求</p><p class="chat-note">文件在本地解析；点击生成后，提取文字会发送给 Anna AI。本地 Mock 不消耗额度。</p>
+        <div id="source-controls" class="source-controls"><label class="source-upload" for="source-file">＋ 添加资料（PDF / Word / PPTX / 文本）</label><input id="source-file" type="file" accept=".pdf,.docx,.pptx,.txt,.md" multiple hidden><p id="source-count" class="source-count" hidden></p><div id="source-list" class="source-list"></div></div>
+        <form id="chat-form"><label class="sr-only" for="chat-input">给 AI 的指令</label><textarea id="chat-input" rows="3" maxlength="400" placeholder="例如：制作一份校园可持续发展计划演示文稿" required></textarea><button id="chat-send" type="submit" disabled>生成演示文稿</button></form><p id="status" role="status">等待连接</p><p id="usage">本次会话：0 次请求</p><p class="chat-note">文件在本地解析；发送指令时会将资料摘录发给 Anna AI。每次最多发送 16000 字，本地 Mock 不消耗额度。</p>
       </div>
     </section>
     <section class="workspace" aria-label="幻灯片预览">
