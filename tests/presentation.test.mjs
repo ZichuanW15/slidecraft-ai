@@ -4,12 +4,37 @@ import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { normalizeSlides, createPresentation, LAYOUTS, THEMES } from '../bundle/presentation.mjs';
+import { normalizeSlides, syncElements, createPresentation, LAYOUTS, THEMES } from '../bundle/presentation.mjs';
 
 test('rejects malformed or unexpected AI output', () => {
   assert.throws(() => normalizeSlides({ slides: [] }, 2));
   assert.throws(() => normalizeSlides({ slides: [{ title: 'A', bullets: [] }, { title: 'B', bullets: [] }] }, 3));
   assert.throws(() => normalizeSlides({ slides: [{ title: 'A', bullets: ['x'.repeat(241)] }, { title: 'B', bullets: [] }] }, 2));
+});
+
+test('free-positioned text and image are included in editable PPTX', async () => {
+  const slides = normalizeSlides({ slides: [{ title: 'First', bullets: ['Move me'] }, { title: 'Last', bullets: [] }] }, 2);
+  slides.forEach(slide => syncElements(slide, true));
+  slides[0].elements.find(x => x.id === 'bullet-0').x = .42;
+  slides[0].elements.push({ id: 'custom-text', type: 'text', text: 'Added text', x: .25, y: .5, w: .35, h: .1, fontSize: 20, role: 'custom' });
+  slides[0].elements.push({ id: 'custom-image', type: 'image', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9l9kAAAAAASUVORK5CYII=', x: .65, y: .4, w: .2, h: .2, role: 'custom' });
+  const pptx = createPresentation(PptxGenJS, slides);
+  const zip = await JSZip.loadAsync(await pptx.write({ outputType: 'nodebuffer' }));
+  const xml = await zip.files['ppt/slides/slide1.xml'].async('string');
+  assert.match(xml, /Added text/);
+  assert.match(xml, /Move me/);
+  assert.match(xml, /<a:blip/);
+  assert.ok(Object.keys(zip.files).some(x => x.startsWith('ppt/media/')));
+});
+
+test('changing layout preserves user-added elements', () => {
+  const [slide] = normalizeSlides({ slides: [{ title: 'One', bullets: ['A'] }, { title: 'Two', bullets: [] }] }, 2);
+  syncElements(slide, true);
+  const custom = { id: 'my-note', type: 'text', text: 'Keep me', x: .4, y: .4, w: .2, h: .1, role: 'custom' };
+  slide.elements.push(custom);
+  slide.layout = 'columns';
+  syncElements(slide, true);
+  assert.equal(slide.elements.find(x => x.id === custom.id), custom);
 });
 
 test('bundled browser build can generate a downloadable blob', async () => {

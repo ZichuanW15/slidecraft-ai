@@ -22,6 +22,37 @@ export function layoutGroups(slide) {
     : [slide.bullets];
 }
 
+// Coordinates are fractions of the 16:9 canvas, shared by preview and PPTX.
+export function defaultElements(slide) {
+  const cover = slide.layout === 'cover';
+  const elements = [{ id: 'title', type: 'text', text: slide.title, x: .075, y: .085, w: .85, h: .14, fontSize: cover ? 38 : 30, bold: true, role: 'title' }];
+  const count = Math.max(slide.bullets.length, 1);
+  slide.bullets.forEach((line, index) => {
+    let x = .09, y = .25 + index * Math.min(.095, .60 / count), w = .82, h = .08;
+    if (cover) { y = .42 + index * .09; h = .075; }
+    if (slide.layout === 'columns' || slide.layout === 'comparison') {
+      const mid = Math.ceil(count / 2), side = index >= mid ? 1 : 0;
+      x = side ? .54 : .09; y = .30 + (side ? index - mid : index) * .12; w = .37; h = .1;
+    }
+    if (slide.layout === 'process') { x = .08 + index * (.84 / count); y = .42; w = .78 / count; h = .22; }
+    elements.push({ id: `bullet-${index}`, type: 'text', text: line, x, y, w, h, fontSize: cover ? 22 : 19, bold: false, role: 'bullet' });
+  });
+  return elements;
+}
+
+export function syncElements(slide, resetLayout = false) {
+  const defaults = defaultElements(slide);
+  const custom = (slide.elements || []).filter(element => element.role === 'custom');
+  if (!resetLayout) {
+    for (const element of defaults) {
+      const previous = slide.elements?.find(item => item.id === element.id);
+      if (previous) Object.assign(element, { x: previous.x, y: previous.y, w: previous.w, h: previous.h, fontSize: previous.fontSize });
+    }
+  }
+  slide.elements = [...defaults, ...custom];
+  return slide.elements;
+}
+
 export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
   if (!slides.length) throw new Error('没有可导出的页面');
   const theme = THEMES[themeKey] || THEMES.anna;
@@ -36,6 +67,17 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
   slides.forEach((data, index) => {
     const slide = pptx.addSlide();
     slide.background = { color: theme.bg };
+    if (data.elements) {
+      for (const element of data.elements) {
+        const x = element.x * 13.333, y = element.y * 7.5, w = element.w * 13.333, h = element.h * 7.5;
+        if (element.type === 'image') {
+          slide.addImage({ data: element.data, x, y, w, h });
+        } else {
+          text(slide, element.text || '', x, y, w, h, element.fontSize || 19, !!element.bold, element.role === 'bullet' && data.layout === 'cover' ? theme.muted : theme.ink);
+        }
+      }
+      return;
+    }
     box(slide, 0.55, 0.48, 0.12, 0.58, theme.accent, false);
     text(slide, data.title, 0.88, 0.47, 11.5, 0.76, data.layout === 'cover' ? 38 : 30, true);
     if (data.layout === 'cover') {
