@@ -1,5 +1,6 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
 import { normalizeSlides, syncElements, THEMES, createPresentation } from './presentation.mjs';
+import { applyEditPlan } from './ai-edit.mjs';
 
 const $ = id => document.getElementById(id);
 let anna;
@@ -9,6 +10,7 @@ let selectedElement = null;
 let calls = 0;
 let tokens = 0;
 let quota = 0;
+const chatTurns = [];
 const labels = { cover: '封面', bullets: '要点', columns: '双栏', comparison: '对比', process: '流程', summary: '总结' };
 
 function theme() { return $('style').value in THEMES ? $('style').value : 'anna'; }
@@ -50,12 +52,9 @@ function renderList() {
   });
 }
 function renderEditor() {
-  $('editor').hidden = !deck.length;
   $('canvas-tools').hidden = !deck.length;
   $('export').disabled = !deck.length;
   if (!deck.length) return;
-  $('edit-title').value = deck[selected].title;
-  $('edit-bullets').value = deck[selected].bullets.join('\n');
   $('edit-layout').value = deck[selected].layout;
   renderElementEditor();
 }
@@ -63,26 +62,18 @@ function renderAll() { renderList(); renderPreview(); renderEditor(); }
 function currentElement() { return deck[selected]?.elements.find(element => element.id === selectedElement); }
 function renderElementEditor() {
   const element = currentElement();
-  $('element-editor').hidden = !element;
-  if (!element) return;
-  $('element-text-row').hidden = element.type !== 'text';
-  $('element-size-row').hidden = element.type !== 'text';
-  if (element.type === 'text') { $('element-text').value = element.text; $('element-size').value = element.fontSize; }
+  $('quick-edit').hidden = element?.type !== 'text';
+  $('element-size-row').hidden = element?.type !== 'text';
+  $('delete-element').hidden = !element;
+  if (element?.type === 'text') $('element-size').value = element.fontSize;
+}
+function updateTextElement(element, text) {
+  element.text = text.slice(0, 500);
+  if (element.id === 'title') { deck[selected].title = element.text || '无标题'; renderList(); }
+  if (element.role === 'bullet') { const n = Number(element.id.split('-')[1]); deck[selected].bullets[n] = element.text; }
 }
 
 $('style').addEventListener('change', renderPreview);
-$('edit-title').addEventListener('input', () => {
-  if (!deck.length) return;
-  deck[selected].title = $('edit-title').value.slice(0, 160);
-  syncElements(deck[selected]);
-  renderList(); renderPreview();
-});
-$('edit-bullets').addEventListener('input', () => {
-  if (!deck.length) return;
-  deck[selected].bullets = $('edit-bullets').value.split('\n').map(x => x.trim().slice(0, 240)).filter(Boolean).slice(0, 8);
-  syncElements(deck[selected]);
-  renderPreview();
-});
 $('edit-layout').addEventListener('change', () => {
   if (!deck.length) return;
   deck[selected].layout = $('edit-layout').value;
@@ -91,9 +82,12 @@ $('edit-layout').addEventListener('change', () => {
 });
 
 $('preview').addEventListener('pointerdown', event => {
+  if (event.target.classList.contains('canvas-inline-editor')) return;
   const node = event.target.closest('.canvas-element');
   if (!node || !deck.length) { selectedElement = null; renderPreview(); renderElementEditor(); return; }
-  event.preventDefault();
+  if (node.isContentEditable) return;
+  if (event.target.classList.contains('resize-handle')) event.preventDefault();
+  const wasSelected = selectedElement === node.dataset.id;
   selectedElement = node.dataset.id;
   const element = currentElement();
   if (!element) return;
@@ -105,9 +99,12 @@ $('preview').addEventListener('pointerdown', event => {
   const bounds = $('preview').getBoundingClientRect();
   const start = { x: event.clientX, y: event.clientY, left: element.x, top: element.y, w: element.w, h: element.h };
   const resize = event.target.classList.contains('resize-handle');
+  let moved = false;
   node.setPointerCapture(event.pointerId);
   const move = e => {
     const dx = (e.clientX - start.x) / bounds.width, dy = (e.clientY - start.y) / bounds.height;
+    if (Math.abs(dx) + Math.abs(dy) < .003) return;
+    moved = true;
     if (resize) {
       element.w = Math.max(.06, Math.min(1 - element.x, start.w + dx));
       element.h = Math.max(.05, Math.min(1 - element.y, start.h + dy));
@@ -118,14 +115,46 @@ $('preview').addEventListener('pointerdown', event => {
       node.style.left = `${element.x * 100}%`; node.style.top = `${element.y * 100}%`;
     }
   };
-  const finish = () => { node.removeEventListener('pointermove', move); node.removeEventListener('pointerup', finish); node.removeEventListener('pointercancel', finish); renderPreview(); };
+  const finish = () => {
+    node.removeEventListener('pointermove', move); node.removeEventListener('pointerup', finish); node.removeEventListener('pointercancel', finish);
+    if (moved) renderPreview();
+    else if (wasSelected && !resize && element.type === 'text') beginInlineEdit(node, element);
+  };
   node.addEventListener('pointermove', move); node.addEventListener('pointerup', finish); node.addEventListener('pointercancel', finish);
 });
+
+function beginInlineEdit(node, element) {
+  if ($('preview').querySelector('.canvas-inline-editor')) return;
+  selectedElement = element.id;
+  node.querySelector('.resize-handle')?.remove();
+  const input = document.createElement('textarea');
+  input.className = 'canvas-inline-editor';
+  input.setAttribute('aria-label', '画布文字编辑');
+  input.value = element.text;
+  Object.assign(input.style, { left: node.style.left, top: node.style.top, width: node.style.width, height: node.style.height, fontSize: node.style.fontSize, fontWeight: node.style.fontWeight });
+  node.hidden = true;
+  $('preview').append(input);
+  input.focus(); input.select();
+  input.addEventListener('input', () => updateTextElement(element, input.value));
+  input.addEventListener('blur', () => { updateTextElement(element, input.value); input.remove(); renderPreview(); renderElementEditor(); }, { once: true });
+}
+$('preview').addEventListener('dblclick', event => {
+  const node = event.target.closest('.canvas-element.text');
+  if (!node || !deck.length) return;
+  const element = deck[selected].elements.find(x => x.id === node.dataset.id);
+  if (element) beginInlineEdit(node, element);
+});
+function editSelectedOnCanvas() {
+  const element = currentElement();
+  const node = [...$('preview').querySelectorAll('.canvas-element')].find(x => x.dataset.id === element?.id);
+  if (node && element?.type === 'text') beginInlineEdit(node, element);
+}
+$('quick-edit').addEventListener('click', editSelectedOnCanvas);
 
 $('add-text').addEventListener('click', () => {
   if (!deck.length) return;
   const element = { id: crypto.randomUUID(), type: 'text', text: '在下方编辑文字', x: .25, y: .35, w: .5, h: .12, fontSize: 22, role: 'custom' };
-  deck[selected].elements.push(element); selectedElement = element.id; renderAll(); $('element-text').focus();
+  deck[selected].elements.push(element); selectedElement = element.id; renderAll(); editSelectedOnCanvas();
 });
 $('add-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', async event => {
@@ -138,13 +167,6 @@ $('image-file').addEventListener('change', async event => {
     const element = { id: crypto.randomUUID(), type: 'image', data, alt: file.name, x: .3, y: .3, w: .4, h: .4, role: 'custom' };
     deck[selected].elements.push(element); selectedElement = element.id; renderAll();
   } catch (error) { $('status').textContent = `读取图片失败：${error.message}`; }
-});
-$('element-text').addEventListener('input', () => {
-  const element = currentElement(); if (!element || element.type !== 'text') return;
-  element.text = $('element-text').value.slice(0, 500);
-  if (element.id === 'title') { deck[selected].title = element.text || '无标题'; $('edit-title').value = deck[selected].title; renderList(); }
-  if (element.role === 'bullet') { const n = Number(element.id.split('-')[1]); deck[selected].bullets[n] = element.text; $('edit-bullets').value = deck[selected].bullets.join('\n'); }
-  renderPreview();
 });
 $('element-size').addEventListener('input', () => { const element = currentElement(); if (!element || element.type !== 'text') return; element.fontSize = Math.max(10, Math.min(60, Number($('element-size').value) || 20)); renderPreview(); });
 $('delete-element').addEventListener('click', () => {
@@ -178,6 +200,52 @@ $('export').addEventListener('click', async () => {
   finally { $('export').disabled = !deck.length; }
 });
 
+function appendChat(text, who) {
+  const line = document.createElement('p');
+  line.className = `chat-message ${who}`;
+  line.textContent = text;
+  $('chat-history').append(line);
+  $('chat-history').scrollTop = $('chat-history').scrollHeight;
+  return line;
+}
+$('chat-toggle').addEventListener('click', () => { $('chat-panel').hidden = false; $('chat-input').focus(); });
+$('chat-close').addEventListener('click', () => { $('chat-panel').hidden = true; });
+$('chat-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const instruction = $('chat-input').value.trim();
+  if (!instruction) return;
+  if (!deck.length) { appendChat('请先生成演示文稿，再发送修改指令。', 'assistant'); return; }
+  appendChat(instruction, 'user'); $('chat-input').value = '';
+  const pending = appendChat('正在分析并修改页面…', 'assistant');
+  $('chat-send').disabled = true;
+  calls++;
+  try {
+    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined })) }));
+    const context = `当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"slide":0,"action":"set_text","id":"title","text":"新标题"}]}。操作最多12个。允许 action: set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)。slide 从0开始。只修改用户要求的内容；不要添加虚假数据。`;
+    const response = await anna.llm.complete({ messages: [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], maxTokens: 1200, thinking: false });
+    if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
+    const reply = response?.result ?? response;
+    if (reply.stopReason === 'maxTokens') throw new Error('回复被截断，请缩短指令重试');
+    const raw = reply.content?.text;
+    if (typeof raw !== 'string') throw new Error('AI 未返回修改方案');
+    const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    const result = applyEditPlan(deck, parsed);
+    deck = result.slides;
+    if (parsed.operations.length) selected = parsed.operations[0].slide;
+    selectedElement = null;
+    renderAll();
+    pending.textContent = result.message || '修改已完成。';
+    chatTurns.push({ user: instruction, assistant: pending.textContent });
+    tokens += reply.usage?.totalTokens || 0;
+    quota += reply._meta?.quotaConsumed || 0;
+  } catch (error) { pending.textContent = `修改失败：${error.message}。原页面已保留，请手动重试。`; }
+  finally {
+    $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
+    $('chat-send').disabled = false;
+  }
+});
+
 $('requirements').addEventListener('submit', async event => {
   event.preventDefault();
   const topic = $('topic').value.trim();
@@ -201,6 +269,7 @@ $('requirements').addEventListener('submit', async event => {
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     deck = normalizeSlides(JSON.parse(json), count);
     deck.forEach(slide => syncElements(slide, true));
+    chatTurns.length = 0;
     selected = 0;
     selectedElement = null;
     renderAll();

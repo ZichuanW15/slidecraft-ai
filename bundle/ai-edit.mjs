@@ -1,0 +1,38 @@
+import { LAYOUTS, syncElements } from './presentation.mjs';
+
+export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID()) {
+  if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations) || plan.operations.length > 12) throw new Error('AI 修改方案格式无效');
+  const next = slides.map(slide => ({ ...slide, bullets: [...slide.bullets], elements: slide.elements.map(element => ({ ...element })) }));
+  for (const op of plan.operations) {
+    if (!Number.isInteger(op.slide) || op.slide < 0 || op.slide >= next.length) throw new Error('AI 指定了不存在的页面');
+    const slide = next[op.slide];
+    if (op.action === 'set_text') {
+      if (typeof op.id !== 'string' || typeof op.text !== 'string' || op.text.length > 500) throw new Error('文字修改参数无效');
+      const element = slide.elements.find(x => x.id === op.id && x.type === 'text');
+      if (!element) throw new Error('AI 指定了不存在的文字');
+      element.text = op.text;
+      if (op.id === 'title') slide.title = op.text || '无标题';
+      if (element.role === 'bullet') slide.bullets[Number(op.id.split('-')[1])] = op.text;
+    } else if (op.action === 'add_text') {
+      if (typeof op.text !== 'string' || !op.text.trim() || op.text.length > 500) throw new Error('新增文字无效');
+      slide.elements.push({ id: idFactory(), type: 'text', text: op.text, x: .25, y: .35, w: .5, h: .12, fontSize: 22, role: 'custom' });
+    } else if (op.action === 'delete_element') {
+      if (typeof op.id !== 'string' || !slide.elements.some(x => x.id === op.id)) throw new Error('AI 指定了不存在的元素');
+      const removed = slide.elements.find(x => x.id === op.id);
+      slide.elements = slide.elements.filter(x => x.id !== op.id);
+      if (removed.id === 'title') slide.title = '无标题';
+      if (removed.role === 'bullet') {
+        const remaining = slide.elements.filter(x => x.role === 'bullet');
+        remaining.forEach((x, n) => { x.id = `bullet-${n}`; });
+        slide.bullets = remaining.map(x => x.text);
+      }
+    } else if (op.action === 'set_layout') {
+      if (!LAYOUTS.includes(op.layout)) throw new Error('AI 指定了未知排版');
+      slide.layout = op.layout;
+      syncElements(slide, true);
+    } else {
+      throw new Error('AI 返回了不支持的修改操作');
+    }
+  }
+  return { slides: next, message: plan.message.slice(0, 500) };
+}

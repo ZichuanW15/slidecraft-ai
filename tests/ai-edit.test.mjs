@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeSlides, syncElements } from '../bundle/presentation.mjs';
+import { applyEditPlan } from '../bundle/ai-edit.mjs';
+
+function sample() {
+  const slides = normalizeSlides({ slides: [{ title: 'Old title', bullets: ['First point'] }, { title: 'End', bullets: [] }] }, 2);
+  slides.forEach(slide => syncElements(slide, true));
+  return slides;
+}
+
+test('AI can modify existing text and add editable text', () => {
+  const original = sample();
+  const result = applyEditPlan(original, { message: 'Done', operations: [
+    { slide: 0, action: 'set_text', id: 'title', text: 'New title' },
+    { slide: 0, action: 'add_text', text: 'New note' }
+  ] }, () => 'new-element');
+  assert.equal(result.slides[0].title, 'New title');
+  assert.equal(result.slides[0].elements.find(x => x.id === 'new-element').text, 'New note');
+  assert.equal(original[0].title, 'Old title');
+});
+
+test('invalid AI operations leave the original deck unchanged', () => {
+  const original = sample();
+  assert.throws(() => applyEditPlan(original, { message: 'Bad', operations: [
+    { slide: 0, action: 'set_text', id: 'title', text: 'Temporary' },
+    { slide: 4, action: 'delete_element', id: 'title' }
+  ] }));
+  assert.equal(original[0].title, 'Old title');
+});
