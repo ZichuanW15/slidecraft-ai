@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SlideCraft AI</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header><strong>SlideCraft AI</strong><span id="connection">正在连接 Anna…</span></header>
+  <main>
+    <section class="controls">
+      <h1>快速生成演示文稿</h1>
+      <form id="requirements">
+        <label>主题 <input id="topic" required maxlength="120" placeholder="例如：校园可持续发展计划"></label>
+        <label>目标受众 <input id="audience" required maxlength="80" value="普通听众"></label>
+        <label>页数 <input id="count" type="number" min="2" max="12" value="5" required></label>
+        <label>语言 <select id="language"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
+        <label>视觉风格 <select id="style"><option value="modern">现代</option><option value="classic">经典</option><option value="vibrant">活力</option></select></label>
+        <button id="generate" disabled>生成内容</button>
+      </form>
+      <p id="status" role="status">等待连接</p>
+      <p class="hint">仅点击“生成内容”才调用 Anna AI。本地 Mock 模式不消耗额度。</p>
+      <p id="usage">本次会话：0 次调用</p>
+    </section>
+    <section class="workspace" aria-label="幻灯片预览">
+      <nav id="slides" aria-label="页面列表"></nav>
+      <article id="preview" class="slide"><div class="empty">生成后在这里预览页面</div></article>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

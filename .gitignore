@@ -1,0 +1,9 @@
+node_modules/
+.npm-cache/
+.anna/
+.scaffold/
+.uv-cache/
+.uv-tools/
+.uv-python/
+dist/
+*.log

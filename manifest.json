@@ -1,0 +1,9 @@
+{
+  "schema": 4,
+  "required_executas": [],
+  "tags": ["presentation", "productivity"],
+  "ui": {
+    "bundle": { "format": "static-spa", "entry": "index.html" },
+    "views": [{ "name": "main", "title": "SlideCraft AI", "default": true, "default_size": { "w": 1100, "h": 760 }, "min_size": { "w": 760, "h": 520 } }]
+  }
+}
