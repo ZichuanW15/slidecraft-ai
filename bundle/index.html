@@ -10,15 +10,8 @@
   <header><div class="brand"><img src="./assets/slidecraft-logo.svg" alt="" width="42" height="42"><strong>SlideCraft <em>AI</em></strong></div><div class="header-actions"><button id="template-open" type="button">模板库</button><span id="connection">正在连接 Anna…</span></div></header>
   <main>
     <section class="controls chat-sidebar" aria-label="AI 演示助手">
-      <div class="chat-sidebar-heading"><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div><h1>✦ AI 演示助手</h1></div><button id="new-deck" type="button" hidden>新建</button></div>
-      <details id="generation-settings" class="generation-settings"><summary>演示设置 <span>受众、页数、语言、主题</span></summary>
-        <div class="settings-grid">
-          <label>目标受众 <input id="audience" maxlength="80" value="普通听众"></label>
-          <label>页数 <input id="count" type="number" min="2" max="12" value="5"></label>
-          <label>语言 <select id="language"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
-          <label>视觉主题 <select id="style"><option value="anna">暖光</option><option value="midnight">深海</option><option value="violet">暮紫</option></select></label>
-        </div>
-      </details>
+      <div class="chat-sidebar-heading"><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div><h1>✦ AI 演示助手</h1></div><div class="sidebar-buttons"><button id="options-open" type="button">生成选项</button><button id="new-deck" type="button">新建</button></div></div>
+      <div class="conversation-list"><div class="conversation-heading">历史对话 <span id="history-count"></span></div><nav id="session-list" aria-label="历史对话"></nav></div>
       <div id="chat-history" class="chat-history" aria-live="polite"><p class="chat-message assistant">告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。</p></div>
       <div class="chat-composer">
         <div id="source-controls" class="source-controls"><label class="source-upload" for="source-file">＋ 添加资料（PDF / Word / PPTX / 文本）</label><input id="source-file" type="file" accept=".pdf,.docx,.pptx,.txt,.md" multiple hidden><p id="source-count" class="source-count" hidden></p><div id="source-list" class="source-list"></div></div>
@@ -42,6 +35,7 @@
       </div>
     </section>
   </main>
+  <dialog id="options-dialog" aria-label="生成选项"><div class="template-heading"><div><div class="eyebrow">PRESENTATION OPTIONS</div><h2>生成选项</h2></div><button id="options-close" type="button" aria-label="关闭生成选项">×</button></div><p class="template-help">创建新演示文稿时使用这些设置；视觉主题也可随时切换。</p><div class="options-fields"><label>目标受众 <input id="audience" maxlength="80" value="普通听众"></label><label>页数 <input id="count" type="number" min="2" max="12" value="5"></label><label>语言 <select id="language"><option value="zh-CN">中文</option><option value="en">English</option></select></label><label>视觉主题 <select id="style"><option value="anna">暖光</option><option value="midnight">深海</option><option value="violet">暮紫</option></select></label></div></dialog>
   <dialog id="template-dialog" aria-label="模板库">
     <div class="template-heading"><div><div class="eyebrow">TEMPLATE LIBRARY</div><h2>模板库</h2></div><button id="template-close" type="button" aria-label="关闭模板库">×</button></div>
     <p class="template-help">选择模板用于下一次生成；也可将模板套用到当前作品。模板保留版式，不保存正文。</p>

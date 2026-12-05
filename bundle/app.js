@@ -4,6 +4,7 @@ import { applyEditPlan } from './ai-edit.mjs';
 import { extractSource, MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS, MAX_CONTEXT_CHARS } from './source-context.mjs';
 import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, captureTemplate, applyTemplate, importJsonTemplate, importPptxTemplate, isSaveTemplateCommand } from './templates.mjs';
+import { createSessionStore } from './session-store.mjs';
 
 const $ = id => document.getElementById(id);
 let anna;
@@ -20,6 +21,12 @@ let calls = 0;
 let tokens = 0;
 let quota = 0;
 const chatTurns = [];
+const sessionStore = createSessionStore();
+let sessions = [];
+let activeSessionId = crypto.randomUUID();
+let saveTimer;
+let saveQueue = Promise.resolve();
+const greeting = '告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。';
 const labels = { cover: '封面', bullets: '要点', columns: '双栏', comparison: '对比', process: '流程', summary: '总结' };
 
 function theme() { return $('style').value in THEMES ? $('style').value : 'anna'; }
@@ -56,7 +63,7 @@ function renderList() {
     button.type = 'button';
     button.textContent = `${String(index + 1).padStart(2, '0')}  ${slide.title}`;
     button.className = index === selected ? 'active' : '';
-    button.onclick = () => { selected = index; selectedElement = null; renderAll(); };
+    button.onclick = () => { selected = index; selectedElement = null; renderAll(); schedulePersist(); };
     $('slides').append(button);
   });
 }
@@ -83,12 +90,12 @@ function updateTextElement(element, text) {
   if (element.role === 'bullet') { const n = Number(element.id.split('-')[1]); deck[selected].bullets[n] = element.text; }
 }
 
-$('style').addEventListener('change', renderPreview);
+$('style').addEventListener('change', () => { renderPreview(); schedulePersist(); });
 $('edit-layout').addEventListener('change', () => {
   if (!deck.length) return;
   deck[selected].layout = $('edit-layout').value;
   syncElements(deck[selected], true);
-  renderList(); renderPreview();
+  renderList(); renderPreview(); schedulePersist();
 });
 
 $('preview').addEventListener('pointerdown', event => {
@@ -127,7 +134,7 @@ $('preview').addEventListener('pointerdown', event => {
   };
   const finish = () => {
     node.removeEventListener('pointermove', move); node.removeEventListener('pointerup', finish); node.removeEventListener('pointercancel', finish);
-    if (moved) renderPreview();
+    if (moved) { renderPreview(); schedulePersist(); }
     else if (wasSelected && !resize && element.type === 'text') beginInlineEdit(node, element);
   };
   node.addEventListener('pointermove', move); node.addEventListener('pointerup', finish); node.addEventListener('pointercancel', finish);
@@ -146,7 +153,7 @@ function beginInlineEdit(node, element) {
   $('preview').append(input);
   input.focus(); input.select();
   input.addEventListener('input', () => updateTextElement(element, input.value));
-  input.addEventListener('blur', () => { updateTextElement(element, input.value); input.remove(); renderPreview(); renderElementEditor(); }, { once: true });
+  input.addEventListener('blur', () => { updateTextElement(element, input.value); input.remove(); renderPreview(); renderElementEditor(); schedulePersist(); }, { once: true });
 }
 $('preview').addEventListener('dblclick', event => {
   const node = event.target.closest('.canvas-element.text');
@@ -164,7 +171,7 @@ $('quick-edit').addEventListener('click', editSelectedOnCanvas);
 $('add-text').addEventListener('click', () => {
   if (!deck.length) return;
   const element = { id: crypto.randomUUID(), type: 'text', text: '在下方编辑文字', x: .25, y: .35, w: .5, h: .12, fontSize: 22, role: 'custom' };
-  deck[selected].elements.push(element); selectedElement = element.id; renderAll(); editSelectedOnCanvas();
+  deck[selected].elements.push(element); selectedElement = element.id; renderAll(); editSelectedOnCanvas(); schedulePersist();
 });
 $('add-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', async event => {
@@ -175,10 +182,10 @@ $('image-file').addEventListener('change', async event => {
   try {
     const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file); });
     const element = { id: crypto.randomUUID(), type: 'image', data, alt: file.name, x: .3, y: .3, w: .4, h: .4, role: 'custom' };
-    deck[selected].elements.push(element); selectedElement = element.id; renderAll();
+    deck[selected].elements.push(element); selectedElement = element.id; renderAll(); schedulePersist();
   } catch (error) { $('status').textContent = `读取图片失败：${error.message}`; }
 });
-$('element-size').addEventListener('input', () => { const element = currentElement(); if (!element || element.type !== 'text') return; element.fontSize = Math.max(10, Math.min(60, Number($('element-size').value) || 20)); renderPreview(); });
+$('element-size').addEventListener('input', () => { const element = currentElement(); if (!element || element.type !== 'text') return; element.fontSize = Math.max(10, Math.min(60, Number($('element-size').value) || 20)); renderPreview(); schedulePersist(); });
 $('delete-element').addEventListener('click', () => {
   const element = currentElement(); if (!element) return;
   deck[selected].elements = deck[selected].elements.filter(x => x !== element);
@@ -188,7 +195,7 @@ $('delete-element').addEventListener('click', () => {
     remaining.forEach((x, n) => { x.id = `bullet-${n}`; });
     deck[selected].bullets = remaining.map(x => x.text);
   }
-  selectedElement = null; renderAll();
+  selectedElement = null; renderAll(); schedulePersist();
 });
 $('export').addEventListener('click', async () => {
   try {
@@ -217,6 +224,79 @@ function appendChat(text, who) {
   $('chat-history').append(line);
   $('chat-history').scrollTop = $('chat-history').scrollHeight;
   return line;
+}
+function conversationMessages() {
+  return [...$('chat-history').children].map(line => ({ text: line.textContent, who: line.classList.contains('user') ? 'user' : 'assistant' }));
+}
+function hasConversation() { return deck.length || sources.length || conversationMessages().some(message => message.who === 'user'); }
+function snapshotConversation() {
+  const messages = conversationMessages();
+  return {
+    id: activeSessionId,
+    title: (currentTopic || messages.find(message => message.who === 'user')?.text || '新演示文稿').split('\n')[0].slice(0, 48),
+    updatedAt: Date.now(),
+    deck: structuredClone(deck), sources: structuredClone(sources), messages,
+    chatTurns: structuredClone(chatTurns), currentTopic, selected, selectedTemplateId,
+    theme: $('style').value, audience: $('audience').value, count: $('count').value, language: $('language').value,
+    calls, tokens, quota, draft: $('chat-input').value
+  };
+}
+function renderSessionList() {
+  const list = $('session-list'); list.replaceChildren();
+  $('history-count').textContent = `${sessions.length ? `(${sessions.length})` : ''}${sessionStore.persistent ? '' : ' · 临时'}`;
+  for (const session of sessions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = session.id === activeSessionId ? 'active' : '';
+    const title = document.createElement('span'); title.textContent = session.title || '未命名对话';
+    const date = document.createElement('small'); date.textContent = new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+    button.append(title, date);
+    button.addEventListener('click', async () => {
+      if (session.id === activeSessionId || $('chat-send').disabled || $('source-file').disabled) return;
+      if (await persistConversation() === false) return;
+      restoreConversation(session);
+      renderSessionList();
+    });
+    list.append(button);
+  }
+  if (!sessions.length) list.append(item('暂无历史对话', 'history-empty'));
+}
+function persistConversation() {
+  clearTimeout(saveTimer);
+  if (!hasConversation()) return saveQueue.then(() => true);
+  const snapshot = snapshotConversation();
+  saveQueue = saveQueue.catch(() => {}).then(async () => {
+    await sessionStore.put(snapshot);
+    sessions = await sessionStore.all();
+    renderSessionList();
+    return true;
+  }).catch(error => { $('status').textContent = `历史保存失败：${error.message}`; return false; });
+  return saveQueue;
+}
+function schedulePersist() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { void persistConversation(); }, 450); }
+function restoreConversation(session) {
+  activeSessionId = session.id;
+  deck = structuredClone(session.deck || []);
+  sources.splice(0, sources.length, ...structuredClone(session.sources || []));
+  chatTurns.splice(0, chatTurns.length, ...structuredClone(session.chatTurns || []));
+  currentTopic = session.currentTopic || '';
+  selected = Math.min(session.selected || 0, Math.max(0, deck.length - 1)); selectedElement = null;
+  selectedTemplateId = allTemplates().some(template => template.id === session.selectedTemplateId) ? session.selectedTemplateId : BUILTIN_TEMPLATES[0].id;
+  $('style').value = session.theme in THEMES ? session.theme : 'anna';
+  $('audience').value = session.audience || '普通听众'; $('count').value = session.count || 5; $('language').value = session.language || 'zh-CN';
+  calls = session.calls || 0; tokens = session.tokens || 0; quota = session.quota || 0;
+  $('chat-history').replaceChildren();
+  for (const message of session.messages || []) appendChat(message.text, message.who);
+  if (!$('chat-history').children.length) appendChat(greeting, 'assistant');
+  $('chat-input').value = session.draft || '';
+  $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
+  renderSources(); renderAll(); updateChatMode();
+  $('status').textContent = '已打开历史对话。';
+}
+async function initializeHistory() {
+  sessions = await sessionStore.all();
+  if (sessions.length) restoreConversation(sessions[0]);
+  renderSessionList();
 }
 function allTemplates() { return [...BUILTIN_TEMPLATES, ...customTemplates]; }
 function selectedTemplate() { return allTemplates().find(template => template.id === selectedTemplateId) || BUILTIN_TEMPLATES[0]; }
@@ -252,7 +332,7 @@ function renderTemplateLibrary() {
           selectedTemplateId = template.id;
           selectedElement = null;
           $('style').value = template.theme;
-          renderAll(); renderTemplateLibrary();
+          renderAll(); renderTemplateLibrary(); schedulePersist();
           $('template-status').textContent = `已将“${template.name}”套用到当前作品，文字内容已保留。`;
         } catch (error) { $('template-status').textContent = `套用失败：${error.message}`; }
       });
@@ -321,7 +401,6 @@ function templateNameFromCommand(value) {
 function updateChatMode() {
   $('chat-send').textContent = deck.length ? '发送修改指令' : '生成演示文稿';
   $('chat-input').placeholder = deck.length ? '例如：把第 1 页标题改得更有吸引力' : '例如：制作一份校园可持续发展计划演示文稿';
-  $('new-deck').hidden = !deck.length;
 }
 function updateSourceCount() {
   $('source-count').hidden = !sources.length;
@@ -343,7 +422,7 @@ function renderSources() {
     field.maxLength = MAX_SOURCE_CHARS;
     field.rows = 5;
     field.setAttribute('aria-label', `${source.name} 的提取文字`);
-    field.addEventListener('input', () => { source.text = field.value; updateSourceCount(); });
+    field.addEventListener('input', () => { source.text = field.value; updateSourceCount(); schedulePersist(); });
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '移除这份资料';
@@ -351,6 +430,7 @@ function renderSources() {
       sources.splice(sources.indexOf(source), 1);
       renderSources();
       $('status').textContent = `已移除 ${source.name}。`;
+      schedulePersist();
     });
     details.append(summary, label, field, remove);
     list.append(details);
@@ -375,15 +455,28 @@ $('source-file').addEventListener('change', async event => {
       } catch (error) { errors.push(`${file.name}：${error.message}`); }
     }
     $('status').textContent = `${added ? `已添加 ${added} 份资料。` : ''}${errors.length ? ` ${errors.join('；')}` : '可检查文字后发送指令。'}上传本身未调用 AI。`;
+    if (added) schedulePersist();
   } finally { $('source-file').disabled = false; }
 });
-$('new-deck').addEventListener('click', () => {
+$('new-deck').addEventListener('click', async () => {
+  if ($('chat-send').disabled || $('source-file').disabled) return;
+  $('new-deck').disabled = true;
+  if (await persistConversation() === false) { $('new-deck').disabled = false; return; }
+  activeSessionId = crypto.randomUUID();
   deck = []; selected = 0; selectedElement = null; currentTopic = ''; chatTurns.length = 0;
-  renderAll(); updateChatMode();
-  $('status').textContent = '输入新主题后发送，即可生成演示文稿。已添加的资料仍可使用。';
-  appendChat('已准备新演示文稿，现有资料已保留。请告诉我主题。', 'assistant');
+  sources.splice(0); calls = 0; tokens = 0; quota = 0;
+  $('chat-history').replaceChildren(); appendChat(greeting, 'assistant');
+  $('chat-input').value = ''; $('source-file').value = '';
+  $('usage').textContent = '本次会话：0 次请求';
+  renderSources(); renderAll(); updateChatMode(); renderSessionList();
+  $('status').textContent = '新对话已开始。输入主题即可生成演示文稿。';
+  $('new-deck').disabled = false;
   $('chat-input').focus();
 });
+$('options-open').addEventListener('click', () => $('options-dialog').showModal());
+$('options-close').addEventListener('click', () => $('options-dialog').close());
+$('options-dialog').addEventListener('input', schedulePersist);
+$('chat-input').addEventListener('input', schedulePersist);
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const instruction = $('chat-input').value.trim();
@@ -394,6 +487,7 @@ $('chat-form').addEventListener('submit', async event => {
       const template = saveCurrentTemplate(templateNameFromCommand(instruction));
       appendChat(`已将当前作品的版式保存为“${template.name}”。打开模板库即可再次选用。此操作没有调用 AI。`, 'assistant');
     } catch (error) { appendChat(`保存模板失败：${error.message}`, 'assistant'); }
+    schedulePersist();
     return;
   }
   if (sources.some(source => !source.text.trim())) { $('status').textContent = '有资料的文字为空，请修改或移除后再发送。'; return; }
@@ -402,6 +496,7 @@ $('chat-form').addEventListener('submit', async event => {
   appendChat(sources.length ? `${instruction}\n📎 ${sources.length} 份资料` : instruction, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在分析并修改页面…', 'assistant');
   $('chat-send').disabled = true;
+  $('new-deck').disabled = true;
   calls++;
   try {
     const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined })) }));
@@ -427,6 +522,8 @@ $('chat-form').addEventListener('submit', async event => {
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
     $('chat-send').disabled = false;
+    $('new-deck').disabled = false;
+    schedulePersist();
   }
 });
 
@@ -434,10 +531,11 @@ async function generateDeck(topic) {
   const audience = $('audience').value.trim();
   const count = Number($('count').value);
   const sourceContext = buildSourceContext(sources);
-  if (!topic || topic.length > 400 || !audience || !Number.isInteger(count) || count < 2 || count > 12) { $('status').textContent = '请输入生成要求、目标受众，并选择 2–12 页。'; $('generation-settings').open = true; return; }
+  if (!topic || topic.length > 400 || !audience || !Number.isInteger(count) || count < 2 || count > 12) { $('status').textContent = '请输入生成要求、目标受众，并选择 2–12 页。'; $('options-dialog').showModal(); return; }
   appendChat(sources.length ? `${topic}\n📎 ${sources.length} 份资料` : topic, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在生成演示文稿…', 'assistant');
   $('chat-send').disabled = true;
+  $('new-deck').disabled = true;
   $('status').textContent = '正在生成，请稍候…';
   calls++;
   try {
@@ -470,13 +568,17 @@ async function generateDeck(topic) {
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
     $('chat-send').disabled = false;
+    $('new-deck').disabled = false;
+    schedulePersist();
   }
 }
 
+try { await initializeHistory(); }
+catch (error) { $('status').textContent = `历史加载失败：${error.message}`; }
 try {
   anna = await AnnaAppRuntime.connect();
   $('connection').textContent = 'Anna 已连接';
-  $('status').textContent = '输入主题并发送，即可生成演示文稿。';
+  $('status').textContent = deck.length ? '已恢复上次作品，可以继续修改。' : '输入主题并发送，即可生成演示文稿。';
   $('chat-send').disabled = false;
 } catch (error) {
   $('connection').textContent = '连接失败';

@@ -4,7 +4,8 @@
     "validate": "anna-app validate --strict"
   },
   "devDependencies": {
-    "@anna-ai/cli": "^0.1.71"
+    "@anna-ai/cli": "^0.1.71",
+    "fake-indexeddb": "^6.2.9"
   },
   "dependencies": {
     "jszip": "^3.10.2",
