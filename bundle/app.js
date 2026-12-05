@@ -3,6 +3,7 @@ import { normalizeSlides, syncElements, THEMES, createPresentation } from './pre
 import { applyEditPlan } from './ai-edit.mjs';
 import { extractSource, MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS, MAX_CONTEXT_CHARS } from './source-context.mjs';
+import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, captureTemplate, applyTemplate, importJsonTemplate, importPptxTemplate, isSaveTemplateCommand } from './templates.mjs';
 
 const $ = id => document.getElementById(id);
 let anna;
@@ -11,6 +12,10 @@ let selected = 0;
 let selectedElement = null;
 let currentTopic = '';
 const sources = [];
+let templateStorage;
+try { templateStorage = window.localStorage; } catch { /* The library can still show built-in templates. */ }
+const customTemplates = loadTemplates(templateStorage);
+let selectedTemplateId = BUILTIN_TEMPLATES[0].id;
 let calls = 0;
 let tokens = 0;
 let quota = 0;
@@ -58,6 +63,7 @@ function renderList() {
 function renderEditor() {
   $('canvas-tools').hidden = !deck.length;
   $('export').disabled = !deck.length;
+  $('template-save').disabled = !deck.length;
   renderElementEditor();
   if (!deck.length) return;
   $('edit-layout').value = deck[selected].layout;
@@ -212,6 +218,106 @@ function appendChat(text, who) {
   $('chat-history').scrollTop = $('chat-history').scrollHeight;
   return line;
 }
+function allTemplates() { return [...BUILTIN_TEMPLATES, ...customTemplates]; }
+function selectedTemplate() { return allTemplates().find(template => template.id === selectedTemplateId) || BUILTIN_TEMPLATES[0]; }
+function renderTemplateLibrary() {
+  const list = $('template-list');
+  list.replaceChildren();
+  for (const template of allTemplates()) {
+    const card = document.createElement('div');
+    card.className = `template-card ${template.id === selectedTemplateId ? 'active' : ''}`;
+    const sample = document.createElement('div');
+    sample.className = 'template-sample';
+    sample.dataset.theme = template.theme;
+    const previewPage = template.slides[0];
+    for (const [index, slot] of [previewPage.title, ...previewPage.bullets.slice(0, 3)].entries()) {
+      const bar = item('', index === 0 ? 'sample-slot title' : 'sample-slot');
+      Object.assign(bar.style, { left: `${slot.x * 100}%`, top: `${slot.y * 100}%`, width: `${slot.w * 100}%`, height: `${Math.max(5, Math.min(slot.h * 100, 12))}%` });
+      sample.append(bar);
+    }
+    const info = document.createElement('div');
+    info.className = 'template-info';
+    const name = document.createElement('strong'); name.textContent = template.name;
+    const meta = item(`${template.slides.length} 页版式 · ${THEMES[template.theme].name}${template.id.startsWith('builtin-') ? ' · 内置' : ' · 我的模板'}`, 'template-meta');
+    info.append(name, meta);
+    const actions = document.createElement('div'); actions.className = 'template-card-actions';
+    const choose = document.createElement('button'); choose.type = 'button'; choose.textContent = template.id === selectedTemplateId ? '已选用' : '选用';
+    choose.addEventListener('click', () => { selectedTemplateId = template.id; renderTemplateLibrary(); $('template-status').textContent = `已选用“${template.name}”，下一次生成将使用它。`; });
+    actions.append(choose);
+    if (deck.length) {
+      const apply = document.createElement('button'); apply.type = 'button'; apply.textContent = '套用当前作品';
+      apply.addEventListener('click', () => {
+        try {
+          deck = applyTemplate(deck, template);
+          selectedTemplateId = template.id;
+          selectedElement = null;
+          $('style').value = template.theme;
+          renderAll(); renderTemplateLibrary();
+          $('template-status').textContent = `已将“${template.name}”套用到当前作品，文字内容已保留。`;
+        } catch (error) { $('template-status').textContent = `套用失败：${error.message}`; }
+      });
+      actions.append(apply);
+    }
+    const download = document.createElement('button'); download.type = 'button'; download.textContent = '导出';
+    download.addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' }));
+      const link = document.createElement('a'); link.href = url; link.download = `${template.name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 50)}.slidecraft-template.json`;
+      document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    });
+    actions.append(download);
+    if (!template.id.startsWith('builtin-')) {
+      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除';
+      remove.addEventListener('click', () => {
+        if (!window.confirm(`删除模板“${template.name}”？`)) return;
+        const index = customTemplates.findIndex(item => item.id === template.id);
+        if (index < 0) return;
+        const [deleted] = customTemplates.splice(index, 1);
+        try { saveTemplates(templateStorage, customTemplates); }
+        catch (error) { customTemplates.splice(index, 0, deleted); $('template-status').textContent = `删除失败：${error.message}`; return; }
+        if (selectedTemplateId === template.id) selectedTemplateId = BUILTIN_TEMPLATES[0].id;
+        renderTemplateLibrary(); $('template-status').textContent = `已删除“${template.name}”。`;
+      });
+      actions.append(remove);
+    }
+    card.append(sample, info, actions); list.append(card);
+  }
+}
+function addCustomTemplate(template) {
+  customTemplates.push(template);
+  try { saveTemplates(templateStorage, customTemplates); }
+  catch (error) { customTemplates.pop(); throw new Error(`无法保存到本地模板库：${error.message}`); }
+  selectedTemplateId = template.id;
+  renderTemplateLibrary();
+  return template;
+}
+function saveCurrentTemplate(name) {
+  return addCustomTemplate(captureTemplate(deck, name, theme()));
+}
+$('template-open').addEventListener('click', () => { renderTemplateLibrary(); $('template-dialog').showModal(); });
+$('template-close').addEventListener('click', () => $('template-dialog').close());
+$('template-save').addEventListener('click', () => {
+  try {
+    const name = $('template-name').value.trim() || `${currentTopic.slice(0, 24) || '我的演示'}版式`;
+    const template = saveCurrentTemplate(name);
+    $('template-name').value = '';
+    $('template-status').textContent = `已保存“${template.name}”到本地模板库。`;
+  } catch (error) { $('template-status').textContent = `保存失败：${error.message}`; }
+});
+$('template-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0]; event.target.value = '';
+  if (!file) return;
+  $('template-status').textContent = `正在导入 ${file.name}…`;
+  try {
+    const template = file.name.toLowerCase().endsWith('.pptx')
+      ? await importPptxTemplate(file, window.JSZip, theme())
+      : file.name.toLowerCase().endsWith('.json') ? importJsonTemplate(await file.text()) : (() => { throw new Error('只支持 JSON 或 PPTX 模板'); })();
+    addCustomTemplate(template);
+    $('template-status').textContent = `已导入“${template.name}”，下一次生成可直接使用。`;
+  } catch (error) { $('template-status').textContent = `导入失败：${error.message}`; }
+});
+function templateNameFromCommand(value) {
+  return value.match(/(?:叫做|命名为|名字是)\s*([^，。,.！!]{1,40})/)?.[1]?.trim() || `${currentTopic.slice(0, 24) || '我的演示'}版式`;
+}
 function updateChatMode() {
   $('chat-send').textContent = deck.length ? '发送修改指令' : '生成演示文稿';
   $('chat-input').placeholder = deck.length ? '例如：把第 1 页标题改得更有吸引力' : '例如：制作一份校园可持续发展计划演示文稿';
@@ -282,6 +388,14 @@ $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const instruction = $('chat-input').value.trim();
   if (!instruction) return;
+  if (isSaveTemplateCommand(instruction)) {
+    appendChat(instruction, 'user'); $('chat-input').value = '';
+    try {
+      const template = saveCurrentTemplate(templateNameFromCommand(instruction));
+      appendChat(`已将当前作品的版式保存为“${template.name}”。打开模板库即可再次选用。此操作没有调用 AI。`, 'assistant');
+    } catch (error) { appendChat(`保存模板失败：${error.message}`, 'assistant'); }
+    return;
+  }
   if (sources.some(source => !source.text.trim())) { $('status').textContent = '有资料的文字为空，请修改或移除后再发送。'; return; }
   if (!deck.length) { await generateDeck(instruction); return; }
   const sourceContext = buildSourceContext(sources);
@@ -340,7 +454,8 @@ async function generateDeck(topic) {
     if (typeof raw !== 'string') throw new Error('AI 未返回文本');
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     deck = normalizeSlides(JSON.parse(json), count);
-    deck.forEach(slide => syncElements(slide, true));
+    deck = applyTemplate(deck, selectedTemplate());
+    $('style').value = selectedTemplate().theme;
     currentTopic = topic;
     chatTurns.length = 0;
     selected = 0;

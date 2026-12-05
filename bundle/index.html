@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <header><div class="brand"><img src="./assets/slidecraft-logo.svg" alt="" width="42" height="42"><strong>SlideCraft <em>AI</em></strong></div><span id="connection">正在连接 Anna…</span></header>
+  <header><div class="brand"><img src="./assets/slidecraft-logo.svg" alt="" width="42" height="42"><strong>SlideCraft <em>AI</em></strong></div><div class="header-actions"><button id="template-open" type="button">模板库</button><span id="connection">正在连接 Anna…</span></div></header>
   <main>
     <section class="controls chat-sidebar" aria-label="AI 演示助手">
       <div class="chat-sidebar-heading"><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div><h1>✦ AI 演示助手</h1></div><button id="new-deck" type="button" hidden>新建</button></div>
@@ -42,6 +42,13 @@
       </div>
     </section>
   </main>
+  <dialog id="template-dialog" aria-label="模板库">
+    <div class="template-heading"><div><div class="eyebrow">TEMPLATE LIBRARY</div><h2>模板库</h2></div><button id="template-close" type="button" aria-label="关闭模板库">×</button></div>
+    <p class="template-help">选择模板用于下一次生成；也可将模板套用到当前作品。模板保留版式，不保存正文。</p>
+    <div id="template-list" class="template-list"></div>
+    <div class="template-actions"><label>模板名称 <input id="template-name" maxlength="80" placeholder="例如：我的项目汇报模板"></label><button id="template-save" type="button" disabled>保存当前版式</button><label class="template-import" for="template-file">＋ 导入模板 JSON / PPTX</label><input id="template-file" type="file" accept=".json,.pptx" hidden></div>
+    <p id="template-status" role="status">可导入 SlideCraft 模板 JSON；PPTX 仅识别文字框的位置和字号。</p>
+  </dialog>
   <script src="./vendor/pptxgen.bundle.js"></script>
   <script src="./vendor/jszip.min.js"></script>
   <script type="module" src="./app.js"></script>
