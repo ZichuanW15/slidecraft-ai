@@ -9,9 +9,9 @@
 <body>
   <header><div class="brand"><img src="./assets/slidecraft-logo.svg" alt="" width="42" height="42"><strong>SlideCraft <em>AI</em></strong></div><div class="header-actions"><button id="template-open" type="button">模板库</button><span id="connection">正在连接 Anna…</span></div></header>
   <main>
-    <section class="controls chat-sidebar" aria-label="AI 演示助手">
-      <div class="chat-sidebar-heading"><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div><h1>✦ AI 演示助手</h1></div><div class="sidebar-buttons"><button id="options-open" type="button">生成选项</button><button id="new-deck" type="button">新建</button></div></div>
-      <div class="conversation-list"><div class="conversation-heading">历史对话 <span id="history-count"></span></div><nav id="session-list" aria-label="历史对话"></nav></div>
+    <section id="chat-sidebar" class="controls chat-sidebar" aria-label="AI 演示助手">
+      <div class="chat-sidebar-heading"><button id="history-open" class="history-arrow" type="button" aria-label="退出聊天并查看历史">←</button><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div><h1>✦ AI 演示助手</h1></div><div class="sidebar-buttons"><button id="options-open" type="button">生成选项</button><button id="new-deck" type="button">新建</button></div></div>
+      <div id="history-view" class="history-view" hidden><div class="history-top"><button id="history-back" class="history-arrow" type="button" aria-label="返回聊天">←</button><strong>历史对话 <span id="history-count"></span></strong><button id="history-new" type="button">新建</button></div><label class="history-search"><span class="sr-only">搜索过往聊天标题</span><input id="history-query" type="search" placeholder="搜索过往聊天标题"></label><p id="history-error" role="status" hidden></p><nav id="session-list" aria-label="历史对话"></nav></div>
       <div id="chat-history" class="chat-history" aria-live="polite"><p class="chat-message assistant">告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。</p></div>
       <div class="chat-composer">
         <div id="source-controls" class="source-controls"><label class="source-upload" for="source-file">＋ 添加资料（PDF / Word / PPTX / 文本）</label><input id="source-file" type="file" accept=".pdf,.docx,.pptx,.txt,.md" multiple hidden><p id="source-count" class="source-count" hidden></p><div id="source-list" class="source-list"></div></div>

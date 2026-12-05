@@ -4,7 +4,7 @@ import { applyEditPlan } from './ai-edit.mjs';
 import { extractSource, MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS, MAX_CONTEXT_CHARS } from './source-context.mjs';
 import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, captureTemplate, applyTemplate, importJsonTemplate, importPptxTemplate, isSaveTemplateCommand } from './templates.mjs';
-import { createSessionStore } from './session-store.mjs';
+import { createSessionStore, migrateLegacyHistory } from './session-store.mjs';
 
 const $ = id => document.getElementById(id);
 let anna;
@@ -21,9 +21,10 @@ let calls = 0;
 let tokens = 0;
 let quota = 0;
 const chatTurns = [];
-const sessionStore = createSessionStore();
+let sessionStore;
 let sessions = [];
 let activeSessionId = crypto.randomUUID();
+let sessionTitle = '';
 let saveTimer;
 let saveQueue = Promise.resolve();
 const greeting = '告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。';
@@ -233,7 +234,7 @@ function snapshotConversation() {
   const messages = conversationMessages();
   return {
     id: activeSessionId,
-    title: (currentTopic || messages.find(message => message.who === 'user')?.text || '新演示文稿').split('\n')[0].slice(0, 48),
+    title: sessionTitle || (currentTopic || messages.find(message => message.who === 'user')?.text || '新演示文稿').split('\n')[0].slice(0, 48),
     updatedAt: Date.now(),
     deck: structuredClone(deck), sources: structuredClone(sources), messages,
     chatTurns: structuredClone(chatTurns), currentTopic, selected, selectedTemplateId,
@@ -243,27 +244,54 @@ function snapshotConversation() {
 }
 function renderSessionList() {
   const list = $('session-list'); list.replaceChildren();
-  $('history-count').textContent = `${sessions.length ? `(${sessions.length})` : ''}${sessionStore.persistent ? '' : ' · 临时'}`;
-  for (const session of sessions) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = session.id === activeSessionId ? 'active' : '';
+  $('history-count').textContent = `(${sessions.length})`;
+  const query = $('history-query').value.trim().toLocaleLowerCase();
+  const matches = sessions.filter(session => (session.title || '').toLocaleLowerCase().includes(query));
+  for (const session of matches) {
+    const row = document.createElement('div'); row.className = `history-row ${session.id === activeSessionId ? 'active' : ''}`;
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'history-item';
     const title = document.createElement('span'); title.textContent = session.title || '未命名对话';
     const date = document.createElement('small'); date.textContent = new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
     button.append(title, date);
     button.addEventListener('click', async () => {
-      if (session.id === activeSessionId || $('chat-send').disabled || $('source-file').disabled) return;
+      if ($('chat-send').disabled || $('source-file').disabled) return;
       if (await persistConversation() === false) return;
-      restoreConversation(session);
-      renderSessionList();
+      try {
+        const saved = await sessionStore.get(session.id);
+        if (!saved) throw new Error('找不到该对话');
+        restoreConversation(saved); renderSessionList(); showHistory(false);
+      } catch (error) { showHistoryError(`打开失败：${error.message}`); }
     });
-    list.append(button);
+    const rename = document.createElement('button'); rename.type = 'button'; rename.className = 'rename-button'; rename.textContent = '重命名'; rename.setAttribute('aria-label', `重命名：${session.title}`);
+    rename.addEventListener('click', () => {
+      const form = document.createElement('form'); form.className = 'history-rename';
+      const input = document.createElement('input'); input.value = session.title || ''; input.maxLength = 60; input.setAttribute('aria-label', '新的聊天标题');
+      const save = document.createElement('button'); save.type = 'submit'; save.textContent = '保存';
+      const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '取消'; cancel.onclick = () => renderSessionList();
+      form.append(input, save, cancel); row.replaceChildren(form); input.focus(); input.select();
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); const next = input.value.trim(); if (!next) { input.focus(); return; }
+        save.disabled = true;
+        try {
+          if (await persistConversation() === false) throw new Error('当前对话尚未保存');
+          const saved = await sessionStore.get(session.id);
+          if (!saved) throw new Error('找不到该对话');
+          await sessionStore.put({ ...saved, title: next, updatedAt: Date.now() });
+          if (session.id === activeSessionId) sessionTitle = next;
+          sessions = await sessionStore.all(); renderSessionList();
+        } catch (error) { showHistoryError(`重命名失败：${error.message}`); save.disabled = false; }
+      });
+    });
+    row.append(button, rename); list.append(row);
   }
-  if (!sessions.length) list.append(item('暂无历史对话', 'history-empty'));
+  if (!matches.length) list.append(item(query ? '没有匹配的对话' : '暂无历史对话', 'history-empty'));
 }
+function showHistoryError(message) { $('history-error').textContent = message; $('history-error').hidden = !message; }
+function showHistory(visible) { $('chat-sidebar').classList.toggle('history-mode', visible); $('history-view').hidden = !visible; if (visible) { renderSessionList(); $('history-query').focus(); } else showHistoryError(''); }
 function persistConversation() {
   clearTimeout(saveTimer);
   if (!hasConversation()) return saveQueue.then(() => true);
+  if (!sessionStore) return Promise.resolve(false);
   const snapshot = snapshotConversation();
   saveQueue = saveQueue.catch(() => {}).then(async () => {
     await sessionStore.put(snapshot);
@@ -276,6 +304,7 @@ function persistConversation() {
 function schedulePersist() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { void persistConversation(); }, 450); }
 function restoreConversation(session) {
   activeSessionId = session.id;
+  sessionTitle = session.title || '';
   deck = structuredClone(session.deck || []);
   sources.splice(0, sources.length, ...structuredClone(session.sources || []));
   chatTurns.splice(0, chatTurns.length, ...structuredClone(session.chatTurns || []));
@@ -462,17 +491,21 @@ $('new-deck').addEventListener('click', async () => {
   if ($('chat-send').disabled || $('source-file').disabled) return;
   $('new-deck').disabled = true;
   if (await persistConversation() === false) { $('new-deck').disabled = false; return; }
-  activeSessionId = crypto.randomUUID();
+  activeSessionId = crypto.randomUUID(); sessionTitle = '';
   deck = []; selected = 0; selectedElement = null; currentTopic = ''; chatTurns.length = 0;
   sources.splice(0); calls = 0; tokens = 0; quota = 0;
   $('chat-history').replaceChildren(); appendChat(greeting, 'assistant');
   $('chat-input').value = ''; $('source-file').value = '';
   $('usage').textContent = '本次会话：0 次请求';
-  renderSources(); renderAll(); updateChatMode(); renderSessionList();
+  renderSources(); renderAll(); updateChatMode(); renderSessionList(); showHistory(false);
   $('status').textContent = '新对话已开始。输入主题即可生成演示文稿。';
   $('new-deck').disabled = false;
   $('chat-input').focus();
 });
+$('history-open').addEventListener('click', () => showHistory(true));
+$('history-back').addEventListener('click', () => showHistory(false));
+$('history-new').addEventListener('click', () => $('new-deck').click());
+$('history-query').addEventListener('input', renderSessionList);
 $('options-open').addEventListener('click', () => $('options-dialog').showModal());
 $('options-close').addEventListener('click', () => $('options-dialog').close());
 $('options-dialog').addEventListener('input', schedulePersist);
@@ -573,14 +606,17 @@ async function generateDeck(topic) {
   }
 }
 
-try { await initializeHistory(); }
-catch (error) { $('status').textContent = `历史加载失败：${error.message}`; }
 try {
   anna = await AnnaAppRuntime.connect();
+  sessionStore = createSessionStore(anna.storage);
+  let migrationWarning = '';
+  try { await migrateLegacyHistory(sessionStore); }
+  catch (error) { migrationWarning = `旧版本地历史尚未迁移：${error.message}`; }
+  await initializeHistory();
   $('connection').textContent = 'Anna 已连接';
-  $('status').textContent = deck.length ? '已恢复上次作品，可以继续修改。' : '输入主题并发送，即可生成演示文稿。';
+  $('status').textContent = migrationWarning || (deck.length ? '已恢复上次作品，可以继续修改。' : '输入主题并发送，即可生成演示文稿。');
   $('chat-send').disabled = false;
 } catch (error) {
   $('connection').textContent = '连接失败';
-  $('status').textContent = `无法连接 Anna：${error.message}`;
+  $('status').textContent = `无法读取 Anna 账号历史：${error.message}`;
 }
