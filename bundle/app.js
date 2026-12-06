@@ -29,6 +29,13 @@ let saveTimer;
 let saveQueue = Promise.resolve();
 const greeting = '告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。';
 const labels = { cover: '封面', bullets: '要点', columns: '双栏', comparison: '对比', process: '流程', summary: '总结' };
+function llmErrorMessage(error) {
+  const message = error?.message || String(error);
+  if (/OpenAIModelNotFoundError|no longer available|no provider serves this model|model not found/i.test(message)) {
+    return 'Anna 当前默认模型不可用。请在 Anna 的 LLM／模型设置中换一个可用模型，再回来手动重试';
+  }
+  return message;
+}
 
 function theme() { return $('style').value in THEMES ? $('style').value : 'anna'; }
 function item(text, className = '') { const el = document.createElement('div'); el.textContent = text; el.className = className; return el; }
@@ -551,7 +558,7 @@ $('chat-form').addEventListener('submit', async event => {
     chatTurns.push({ user: instruction, assistant: pending.textContent });
     tokens += reply.usage?.totalTokens || 0;
     quota += reply._meta?.quotaConsumed || 0;
-  } catch (error) { pending.textContent = `修改失败：${error.message}。原页面已保留，请手动重试。`; }
+  } catch (error) { pending.textContent = `修改失败：${llmErrorMessage(error)}。原页面已保留，请手动重试。`; $('chat-input').value = instruction; }
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
     $('chat-send').disabled = false;
@@ -597,7 +604,7 @@ async function generateDeck(topic) {
     pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
     tokens += reply.usage?.totalTokens || 0;
     quota += reply._meta?.quotaConsumed || 0;
-  } catch (error) { $('status').textContent = `生成失败：${error.message}。请手动重试。`; pending.textContent = $('status').textContent; }
+  } catch (error) { $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
     $('chat-send').disabled = false;
