@@ -68,7 +68,8 @@ test('AI design details survive PPTX export as editable elements', async () => {
   assert.match(xml, /FF0000/);
   assert.match(xml, /Note/);
   assert.match(xml, /sz="4000"/);
-  assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [], texts: [{ text: 'Off slide', x: .9, y: .9, w: .3, h: .2 }] }] }), /超出页面/);
+  const [repaired] = normalizeSlides({ slides: [{ title: 'Bad', bullets: [], texts: [{ text: 'Off slide', x: .9, y: .9, w: .3, h: .2 }] }] });
+  assert.equal(repaired.elements.find(element => element.text === 'Off slide').x, .25);
 });
 
 test('placeholder titles are replaced by meaningful content and overlapping text is reflowed', () => {
@@ -80,6 +81,19 @@ test('placeholder titles are replaced by meaningful content and overlapping text
   const [crowded] = normalizeSlides({ slides: [{ title: 'Page', bullets: ['A', 'B'], bulletStyles: [{ x: .4, y: .4, w: .4, h: .15 }, { x: .4, y: .4, w: .4, h: .15 }] }] });
   const bodies = crowded.elements.filter(element => element.role === 'bullet');
   assert.ok(bodies[0].y + bodies[0].h <= bodies[1].y);
+});
+
+test('extra or malformed optional AI styles do not discard valid slide content', () => {
+  const slides = normalizeSlides({ slides: [
+    { title: 'Cover', bullets: ['Opening'] },
+    { title: 'Second page', bullets: ['Only point'], bulletStyles: [{ fontSize: 18 }, { fontSize: 99 }, null], titleStyle: { x: 2 }, backgroundColor: 'invalid', shapes: [{ shape: 'unknown' }], texts: [{ text: 'Extra note', x: 2 }] },
+    { title: 'End', bullets: ['Summary'], bulletStyles: { 0: { color: '#C62828' }, 5: { color: '#FFFFFF' } } }
+  ] });
+  assert.equal(slides.length, 3);
+  assert.equal(slides[1].elements.find(element => element.id === 'bullet-0').fontSize, 18);
+  assert.equal(slides[1].elements.find(element => element.id === 'title').x, .075);
+  assert.equal(slides[1].elements.find(element => element.text === 'Extra note').x, .25);
+  assert.equal(slides[2].elements.find(element => element.id === 'bullet-0').color, 'C62828');
 });
 
 test('text style, bullet card and shapes are written as editable PPTX objects', async () => {

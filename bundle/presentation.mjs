@@ -44,6 +44,13 @@ function applyGeneratedStyle(element, style) {
   if ('bold' in style) { if (typeof style.bold !== 'boolean') throw new Error('AI 加粗参数无效'); element.bold = style.bold; }
 }
 
+function applyOptionalStyle(element, style) {
+  if (!element || !style || typeof style !== 'object' || Array.isArray(style)) return;
+  const proposed = { ...element };
+  try { applyGeneratedStyle(proposed, style); Object.assign(element, proposed); }
+  catch { /* Optional AI layout metadata falls back to the readable default. */ }
+}
+
 function isPlaceholderTitle(title) {
   return /^(?:无标题|未命名|标题|untitled|slide\s*\d*|第\s*\d+\s*页)$/i.test(title.trim());
 }
@@ -91,31 +98,38 @@ export function normalizeSlides(value, sources = []) {
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];
     const normalized = { title, bullets, layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
     syncElements(normalized, true);
-    if (slide.backgroundColor !== undefined) normalized.backgroundColor = normalizeBackgroundColor(slide.backgroundColor);
-    if (slide.titleStyle !== undefined) applyGeneratedStyle(normalized.elements[0], slide.titleStyle);
-    if (slide.bulletStyles !== undefined) {
-      if (!Array.isArray(slide.bulletStyles) || slide.bulletStyles.length > slide.bullets.length) throw new Error(`第 ${index + 1} 页要点样式无效`);
-      slide.bulletStyles.filter((_, bulletIndex) => bulletIndex !== movedTitleIndex).forEach((style, n) => applyGeneratedStyle(normalized.elements[n + 1], style));
+    if (slide.backgroundColor !== undefined) {
+      try { normalized.backgroundColor = normalizeBackgroundColor(slide.backgroundColor); }
+      catch { /* Keep the selected theme background. */ }
     }
-    if (slide.shapes !== undefined) {
-      if (!Array.isArray(slide.shapes) || slide.shapes.length > 20) throw new Error(`第 ${index + 1} 页图形数量无效`);
-      slide.shapes.forEach(shape => {
-        if (!SHAPE_TYPES.includes(shape?.shape)) throw new Error('AI 图形类型无效');
+    applyOptionalStyle(normalized.elements[0], slide.titleStyle);
+    const bulletStyles = Array.isArray(slide.bulletStyles)
+      ? slide.bulletStyles
+      : slide.bulletStyles && typeof slide.bulletStyles === 'object'
+        ? Object.keys(slide.bulletStyles).some(key => /^\d+$/.test(key))
+          ? Object.keys(slide.bulletStyles).filter(key => /^\d+$/.test(key) && Number(key) < 8).reduce((styles, key) => { styles[Number(key)] = slide.bulletStyles[key]; return styles; }, [])
+          : normalized.bullets.map(() => slide.bulletStyles)
+        : [];
+    bulletStyles.forEach((style, bulletIndex) => {
+      if (bulletIndex === movedTitleIndex) return;
+      const targetIndex = bulletIndex - (movedTitleIndex >= 0 && bulletIndex > movedTitleIndex ? 1 : 0);
+      applyOptionalStyle(normalized.elements[targetIndex + 1]?.role === 'bullet' ? normalized.elements[targetIndex + 1] : null, style);
+    });
+    if (Array.isArray(slide.shapes)) slide.shapes.slice(0, 20).forEach(shape => {
+      try {
+        if (!SHAPE_TYPES.includes(shape?.shape)) return;
         const element = { id: crypto.randomUUID(), type: 'shape', shape: shape.shape, fillColor: normalizeStyleColor(shape.color, '图形填充色'), x: shape.x, y: shape.y, w: shape.w, h: shape.h, role: 'custom' };
-        if ([element.x, element.y, element.w, element.h].some(value => typeof value !== 'number' || !Number.isFinite(value)) || element.x < 0 || element.y < 0 || element.w <= 0 || element.h <= 0 || element.x + element.w > 1 || element.y + element.h > 1) throw new Error('AI 图形位置无效');
+        if ([element.x, element.y, element.w, element.h].some(value => typeof value !== 'number' || !Number.isFinite(value)) || element.x < 0 || element.y < 0 || element.w <= 0 || element.h <= 0 || element.x + element.w > 1 || element.y + element.h > 1) return;
         normalized.elements.push(element);
-      });
-    }
-    if (slide.texts !== undefined) {
-      if (!Array.isArray(slide.texts) || slide.texts.length > 10) throw new Error(`第 ${index + 1} 页文字框数量无效`);
-      slide.texts.forEach(spec => {
-        if (typeof spec?.text !== 'string' || !spec.text.trim() || spec.text.length > 500) throw new Error('AI 文字框内容无效');
-        if (isPlaceholderTitle(originalTitle) && spec.text.trim() === title) return;
-        const element = { id: crypto.randomUUID(), type: 'text', text: spec.text, x: .25, y: .5, w: .5, h: .12, fontSize: 20, role: 'custom' };
-        applyGeneratedStyle(element, spec);
-        normalized.elements.push(element);
-      });
-    }
+      } catch { /* An invalid decorative shape must not discard the slide. */ }
+    });
+    if (Array.isArray(slide.texts)) slide.texts.slice(0, 10).forEach(spec => {
+      if (typeof spec?.text !== 'string' || !spec.text.trim() || spec.text.length > 500) return;
+      if (isPlaceholderTitle(originalTitle) && spec.text.trim() === title) return;
+      const element = { id: crypto.randomUUID(), type: 'text', text: spec.text, x: .25, y: .5, w: .5, h: .12, fontSize: 20, role: 'custom' };
+      applyOptionalStyle(element, spec);
+      normalized.elements.push(element);
+    });
     if (slide.backgroundImageSource !== undefined) normalized.backgroundImage = imageFromSource(sources, slide.backgroundImageSource);
     if (slide.images !== undefined) {
       if (!Array.isArray(slide.images) || slide.images.length > 8) throw new Error(`第 ${index + 1} 页图片格式无效`);
