@@ -331,7 +331,6 @@ function restoreConversation(session) {
 }
 async function initializeHistory() {
   sessions = await sessionStore.all();
-  if (sessions.length) restoreConversation(sessions[0]);
   renderSessionList();
 }
 function allTemplates() { return [...BUILTIN_TEMPLATES, ...customTemplates]; }
