@@ -71,6 +71,17 @@ test('AI design details survive PPTX export as editable elements', async () => {
   assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [], texts: [{ text: 'Off slide', x: .9, y: .9, w: .3, h: .2 }] }] }), /超出页面/);
 });
 
+test('placeholder titles are replaced by meaningful content and overlapping text is reflowed', () => {
+  const [slide] = normalizeSlides({ slides: [{ title: '无标题', bullets: ['数字房产中的核心逻辑', '探索的逻辑架构'], layout: 'cover', titleStyle: { x: .1, y: .1, w: .8, h: .2 }, bulletStyles: [{ x: .4, y: .4, w: .4, h: .2 }, { x: .4, y: .4, w: .4, h: .2 }] }] });
+  assert.equal(slide.title, '数字房产中的核心逻辑');
+  assert.deepEqual(slide.bullets, ['探索的逻辑架构']);
+  assert.equal(slide.elements.find(element => element.id === 'title').text, slide.title);
+  assert.throws(() => normalizeSlides({ slides: [{ title: '无标题', bullets: [] }] }), /占位标题/);
+  const [crowded] = normalizeSlides({ slides: [{ title: 'Page', bullets: ['A', 'B'], bulletStyles: [{ x: .4, y: .4, w: .4, h: .15 }, { x: .4, y: .4, w: .4, h: .15 }] }] });
+  const bodies = crowded.elements.filter(element => element.role === 'bullet');
+  assert.ok(bodies[0].y + bodies[0].h <= bodies[1].y);
+});
+
 test('text style, bullet card and shapes are written as editable PPTX objects', async () => {
   const slides = normalizeSlides({ slides: [{ title: 'Styled', bullets: ['Highlighted point'] }, { title: 'End', bullets: [] }] }, 2);
   slides.forEach(slide => syncElements(slide, true));

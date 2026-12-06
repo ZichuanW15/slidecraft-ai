@@ -112,3 +112,9 @@ test('a missing AI element ID can resolve by unique original text without guessi
   assert.deepEqual(result.slides[0].bullets, ['First']);
   assert.throws(() => applyEditPlan(original, { message: 'Bad', operations: [{ slide: 0, action: 'delete_element', id: 'imagined-id' }] }), /当前页可用/);
 });
+
+test('AI cannot leave an edited slide with a placeholder title by deleting its title element', () => {
+  const original = sample();
+  assert.throws(() => applyEditPlan(original, { message: 'Remove', operations: [{ slide: 0, action: 'delete_element', id: 'title' }] }), /不能删除页面标题/);
+  assert.equal(original[0].title, 'Old title');
+});

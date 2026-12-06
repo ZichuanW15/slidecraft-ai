@@ -44,6 +44,29 @@ function applyGeneratedStyle(element, style) {
   if ('bold' in style) { if (typeof style.bold !== 'boolean') throw new Error('AI 加粗参数无效'); element.bold = style.bold; }
 }
 
+function isPlaceholderTitle(title) {
+  return /^(?:无标题|未命名|标题|untitled|slide\s*\d*|第\s*\d+\s*页)$/i.test(title.trim());
+}
+
+function reflowOverlappingText(slide) {
+  const elements = slide.elements.filter(element => element.type === 'text');
+  const overlaps = elements.some((a, index) => elements.slice(index + 1).some(b => {
+    const area = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    return area > .15 * Math.min(a.w * a.h, b.w * b.h);
+  }));
+  if (!overlaps) return;
+  const [title, ...body] = elements;
+  Object.assign(title, { x: .08, y: .07, w: .84, h: .14, fontSize: Math.min(title.fontSize || 30, 34) });
+  const columns = body.length > 6 ? 2 : 1;
+  const rows = Math.ceil(body.length / columns);
+  body.forEach((element, index) => {
+    const column = columns === 2 && index >= rows ? 1 : 0;
+    const row = columns === 2 ? index % rows : index;
+    const step = .68 / Math.max(rows, 1);
+    Object.assign(element, { x: columns === 2 ? (column ? .54 : .08) : .09, y: .26 + row * step, w: columns === 2 ? .38 : .82, h: Math.max(.04, step - .018), fontSize: Math.min(element.fontSize || 19, columns === 2 ? 17 : 21) });
+  });
+}
+
 export function slideColors(slide, themeKey = 'anna') {
   const theme = THEMES[themeKey] || THEMES.anna;
   if (slide?.backgroundImage?.data) return { bg: theme.bg, ink: 'FFFFFF', muted: 'FFFFFF', custom: true };
@@ -59,14 +82,20 @@ export function normalizeSlides(value, sources = []) {
   if (!value || !Array.isArray(value.slides) || !value.slides.length) throw new Error('AI 未返回幻灯片页面');
   return value.slides.map((slide, index) => {
     if (!slide || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 160 || !Array.isArray(slide.bullets) || slide.bullets.length > 8 || slide.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error(`第 ${index + 1} 页格式无效`);
+    const originalTitle = slide.title.trim();
+    const fallbackText = [...slide.bullets, ...(Array.isArray(slide.texts) ? slide.texts.map(spec => spec?.text) : [])].find(text => typeof text === 'string' && text.trim() && !isPlaceholderTitle(text) && text.trim().length <= 80)?.trim();
+    if (isPlaceholderTitle(originalTitle) && !fallbackText) throw new Error(`第 ${index + 1} 页只有占位标题，请明确主题后重试`);
+    const title = isPlaceholderTitle(originalTitle) ? fallbackText : originalTitle;
+    const movedTitleIndex = isPlaceholderTitle(originalTitle) ? slide.bullets.findIndex(text => text.trim() === title) : -1;
+    const bullets = slide.bullets.map(x => x.trim()).filter((text, bulletIndex) => text && bulletIndex !== movedTitleIndex);
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];
-    const normalized = { title: slide.title.trim(), bullets: slide.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
+    const normalized = { title, bullets, layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
     syncElements(normalized, true);
     if (slide.backgroundColor !== undefined) normalized.backgroundColor = normalizeBackgroundColor(slide.backgroundColor);
     if (slide.titleStyle !== undefined) applyGeneratedStyle(normalized.elements[0], slide.titleStyle);
     if (slide.bulletStyles !== undefined) {
-      if (!Array.isArray(slide.bulletStyles) || slide.bulletStyles.length > normalized.bullets.length) throw new Error(`第 ${index + 1} 页要点样式无效`);
-      slide.bulletStyles.forEach((style, n) => applyGeneratedStyle(normalized.elements[n + 1], style));
+      if (!Array.isArray(slide.bulletStyles) || slide.bulletStyles.length > slide.bullets.length) throw new Error(`第 ${index + 1} 页要点样式无效`);
+      slide.bulletStyles.filter((_, bulletIndex) => bulletIndex !== movedTitleIndex).forEach((style, n) => applyGeneratedStyle(normalized.elements[n + 1], style));
     }
     if (slide.shapes !== undefined) {
       if (!Array.isArray(slide.shapes) || slide.shapes.length > 20) throw new Error(`第 ${index + 1} 页图形数量无效`);
@@ -81,6 +110,7 @@ export function normalizeSlides(value, sources = []) {
       if (!Array.isArray(slide.texts) || slide.texts.length > 10) throw new Error(`第 ${index + 1} 页文字框数量无效`);
       slide.texts.forEach(spec => {
         if (typeof spec?.text !== 'string' || !spec.text.trim() || spec.text.length > 500) throw new Error('AI 文字框内容无效');
+        if (isPlaceholderTitle(originalTitle) && spec.text.trim() === title) return;
         const element = { id: crypto.randomUUID(), type: 'text', text: spec.text, x: .25, y: .5, w: .5, h: .12, fontSize: 20, role: 'custom' };
         applyGeneratedStyle(element, spec);
         normalized.elements.push(element);
@@ -91,6 +121,7 @@ export function normalizeSlides(value, sources = []) {
       if (!Array.isArray(slide.images) || slide.images.length > 8) throw new Error(`第 ${index + 1} 页图片格式无效`);
       slide.images.forEach(image => addSourceImage(normalized, sources, image));
     }
+    reflowOverlappingText(normalized);
     return normalized;
   });
 }

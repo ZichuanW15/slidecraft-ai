@@ -75,10 +75,10 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
     } else if (op.action === 'delete_element') {
       if (typeof op.id === 'string' && removedIds.get(slide)?.has(op.id)) continue;
       const removed = targetElement(slide, op);
+      if (removed.id === 'title') throw new Error('不能删除页面标题；请用 set_text 修改标题，或要求重新生成整份演示文稿');
       slide.elements = slide.elements.filter(x => x !== removed);
       if (!removedIds.has(slide)) removedIds.set(slide, new Set());
       removedIds.get(slide).add(removed.id);
-      if (removed.id === 'title') slide.title = '无标题';
       if (removed.role === 'bullet') slide.bullets = slide.elements.filter(x => x.role === 'bullet').map(x => x.text);
     } else if (op.action === 'set_layout') {
       if (!LAYOUTS.includes(op.layout)) throw new Error('AI 指定了未知排版');

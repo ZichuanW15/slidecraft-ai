@@ -6,6 +6,7 @@ import { buildSourceContext, MAX_ATTACHMENTS } from './source-context.mjs';
 import { uploadSourceFile, completeWithSources } from './file-source.mjs';
 import { createDeckFile, importDeckFile } from './deck-file.mjs';
 import { createDeckLibrary, referencedDeckTemplate } from './deck-library.mjs';
+import { isFullRegenerationRequest } from './chat-intent.mjs';
 import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, applyTemplate, importJsonTemplate, isSaveTemplateCommand } from './templates.mjs';
 import { createSessionStore, migrateLegacyHistory } from './session-store.mjs';
 
@@ -693,6 +694,7 @@ $('chat-form').addEventListener('submit', async event => {
     return;
   }
   if (sources.some(source => !source.r2Key && !source.text?.trim())) { $('status').textContent = '旧版资料文字为空，请修改或移除后再发送。'; return; }
+  if (deck.length && isFullRegenerationRequest(instruction)) { await generateDeck(instruction, true); return; }
   if (deck.length && referencedDeckTemplate(instruction, savedDeckTemplates) && /(?:以|按照|基于).*(?:模板|风格)/.test(instruction)) { await generateDeck(instruction); return; }
   if (!deck.length) { await generateDeck(instruction); return; }
   const sourceContext = buildSourceContext(sources);
@@ -735,10 +737,12 @@ $('chat-form').addEventListener('submit', async event => {
   }
 });
 
-async function generateDeck(topic) {
+async function generateDeck(topic, regenerate = false) {
   const sourceContext = buildSourceContext(sources);
   if (!topic || topic.length > 400) { $('status').textContent = '请输入生成要求。'; return; }
   const previous = { deck, selected, selectedElement, currentTheme, currentTopic };
+  const reuseTopic = regenerate && !/(?:关于|主题|题目)/.test(topic);
+  const previousContext = reuseTopic ? `用户要求重新制作整份 PPT，沿用原需求“${previous.currentTopic || '未指定'}”。原作品内容线索：${JSON.stringify(previous.deck.slice(0, 8).map(slide => ({ title: slide.title, bullets: slide.bullets.slice(0, 4) })) ).slice(0, 1600)}。请重新设计，不要沿用旧页面位置。\n` : '';
   appendChat(sources.length ? `${topic}\n📎 ${sources.length} 份资料` : topic, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在生成演示文稿…', 'assistant');
   $('chat-send').disabled = true;
@@ -750,8 +754,8 @@ async function generateDeck(topic) {
     const referenceTemplate = namedTemplate || selectedDeckTemplate();
     if (namedTemplate) selectedTemplateId = namedTemplate.id;
     const requestSources = referenceTemplate ? [...sources, { name: `${referenceTemplate.name}.pptx`, mime: referenceTemplate.mime, r2Key: referenceTemplate.r2Key }] : sources;
-    const designInstruction = `请设计完整的幻灯片视觉，而不只是列大纲。每页可额外返回 backgroundColor（#RRGGBB）、titleStyle、bulletStyles、shapes、texts。titleStyle 和 bulletStyles 的每项可含 x,y,w,h,fontSize,fontFace,color,bold；shapes 每项为 {shape:"rect|roundRect|ellipse",color:"#RRGGBB",x,y,w,h}；texts 每项为 {text,x,y,w,h,fontSize?,fontFace?,color?,bold?}。坐标和尺寸均是0到1的页面比例且不能越界。可用字体为 Microsoft YaHei、Arial、SimSun、KaiTi。若给了参考 PPTX，尽量沿用其具体配色、文字层级和构图。${referenceTemplate?.design?.length ? `参考演示的结构化设计提示：${JSON.stringify(referenceTemplate.design)}。` : ''}`;
-    const sourceInstruction = `${sourceContext.text ? `${sourceContext.text}\n` : ''}${designInstruction}\n`;
+    const designInstruction = `请设计完整的幻灯片视觉，而不只是列大纲。每页必须有具体、有意义的 title，不能写“无标题”“标题”等占位词。文字框之间不能重叠，正文与标题要留出空间。每页可额外返回 backgroundColor（#RRGGBB）、titleStyle、bulletStyles、shapes、texts。titleStyle 和 bulletStyles 的每项可含 x,y,w,h,fontSize,fontFace,color,bold；shapes 每项为 {shape:"rect|roundRect|ellipse",color:"#RRGGBB",x,y,w,h}；texts 每项为 {text,x,y,w,h,fontSize?,fontFace?,color?,bold?}。坐标和尺寸均是0到1的页面比例且不能越界。可用字体为 Microsoft YaHei、Arial、SimSun、KaiTi。若给了参考 PPTX，尽量沿用其具体配色、文字层级和构图。${referenceTemplate?.design?.length ? `参考演示的结构化设计提示：${JSON.stringify(referenceTemplate.design)}。` : ''}`;
+    const sourceInstruction = `${sourceContext.text ? `${sourceContext.text}\n` : ''}${previousContext}${designInstruction}\n`;
     const response = await completeWithSources(anna, requestSources, [
       { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。${referenceTemplate ? `附件中的“${referenceTemplate.name}.pptx”是风格模板：参考其配色、字体层级、留白和版式，但不要照抄旧文字内容。` : ''}由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
     ], 4000);
@@ -774,7 +778,7 @@ async function generateDeck(topic) {
     const imported = await importDeckFile(pptxFile, window.JSZip);
     deck = imported.slides;
     currentTheme = imported.theme;
-    currentTopic = topic;
+    currentTopic = reuseTopic && previous.currentTopic ? previous.currentTopic : topic;
     chatTurns.length = 0;
     selected = 0;
     selectedElement = null;
@@ -782,7 +786,7 @@ async function generateDeck(topic) {
     updateChatMode();
     $('status').textContent = `已生成 ${deck.length} 页。可以编辑、切换主题并导出。`;
     pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
-    try { await saveDeckTemplate(topic.slice(0, 60), pptxFile); }
+    try { await saveDeckTemplate(currentTopic.slice(0, 60), pptxFile); }
     catch (error) { $('status').textContent = `演示文稿已生成，但模板库保存失败：${error.message}`; }
   } catch (error) { ({ deck, selected, selectedElement, currentTheme, currentTopic } = previous); renderAll(); updateChatMode(); $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
   finally {
