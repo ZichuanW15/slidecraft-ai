@@ -43,6 +43,7 @@ let activeSessionId = crypto.randomUUID();
 let sessionTitle = '';
 let saveTimer;
 let saveQueue = Promise.resolve();
+let pendingDeleteSessionId = null;
 const greeting = '告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。';
 const labels = { cover: '封面', bullets: '要点', columns: '双栏', comparison: '对比', process: '流程', summary: '总结', freeform: '自由画布' };
 function llmErrorMessage(error) {
@@ -374,26 +375,37 @@ function renderSessionList() {
       });
     });
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'delete-history-button'; remove.textContent = '删除'; remove.setAttribute('aria-label', `删除历史对话：${session.title}`);
-    remove.addEventListener('click', async () => {
-      if ($('chat-send').disabled || $('source-file').disabled) return;
-      if (!window.confirm(`永久删除历史对话“${session.title || '未命名对话'}”？`)) return;
-      remove.disabled = true;
-      try {
-        if (await persistConversation() === false) throw new Error('当前对话尚未保存');
-        await sessionStore.remove(session.id);
-        sessions = await sessionStore.all();
-        if (session.id === activeSessionId) clearCurrentConversation(true);
-        else renderSessionList();
-        showHistoryError('');
-        $('status').textContent = `已删除历史对话“${session.title || '未命名对话'}”。`;
-      } catch (error) { showHistoryError(`删除失败：${error.message}`); remove.disabled = false; }
-    });
-    row.append(button, rename, remove); list.append(row);
+    remove.addEventListener('click', () => { pendingDeleteSessionId = session.id; showHistoryError(''); renderSessionList(); });
+    if (pendingDeleteSessionId === session.id) {
+      const prompt = item(`删除“${session.title || '未命名对话'}”？`, 'history-delete-prompt');
+      const confirm = document.createElement('button'); confirm.type = 'button'; confirm.className = 'delete-history-confirm'; confirm.textContent = '确认删除';
+      const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'delete-history-cancel'; cancel.textContent = '取消';
+      cancel.onclick = () => { pendingDeleteSessionId = null; renderSessionList(); };
+      confirm.onclick = async () => {
+        if ($('chat-send').disabled || $('source-file').disabled) { showHistoryError('当前操作尚未完成，请稍后再删除。'); return; }
+        confirm.disabled = true; cancel.disabled = true;
+        try {
+          clearTimeout(saveTimer);
+          if (session.id === activeSessionId) await saveQueue;
+          else if (await persistConversation() === false) throw new Error('当前对话尚未保存');
+          await sessionStore.remove(session.id);
+          sessions = await sessionStore.all();
+          if (sessions.some(entry => entry.id === session.id)) throw new Error('Anna 账号存储仍返回这条对话，请稍后重试');
+          pendingDeleteSessionId = null;
+          if (session.id === activeSessionId) clearCurrentConversation(true);
+          else renderSessionList();
+          showHistoryError('');
+          $('status').textContent = `已删除历史对话“${session.title || '未命名对话'}”。`;
+        } catch (error) { showHistoryError(`删除失败：${error.message}`); renderSessionList(); }
+      };
+      row.replaceChildren(prompt, confirm, cancel);
+    } else row.append(button, rename, remove);
+    list.append(row);
   }
   if (!matches.length) list.append(item(query ? '没有匹配的对话' : '暂无历史对话', 'history-empty'));
 }
 function showHistoryError(message) { $('history-error').textContent = message; $('history-error').hidden = !message; }
-function showHistory(visible) { $('chat-sidebar').classList.toggle('history-mode', visible); $('history-view').hidden = !visible; if (visible) { renderSessionList(); $('history-query').focus(); } else showHistoryError(''); }
+function showHistory(visible) { $('chat-sidebar').classList.toggle('history-mode', visible); $('history-view').hidden = !visible; if (visible) { renderSessionList(); $('history-query').focus(); } else { pendingDeleteSessionId = null; showHistoryError(''); } }
 function persistConversation() {
   clearTimeout(saveTimer);
   if (!hasConversation()) return saveQueue.then(() => true);
