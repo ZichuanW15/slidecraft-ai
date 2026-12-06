@@ -49,3 +49,25 @@ test('AI can edit text styles and add an editable shape', () => {
   assert.equal(original[0].elements[0].color, undefined);
   assert.throws(() => applyEditPlan(original, { message: '', operations: [{ slide: 0, action: 'set_text_style', id: 'title', fontFace: 'Unknown' }] }), /未知字体/);
 });
+
+test('AI can insert three source summary slides after page four', () => {
+  const original = Array.from({ length: 5 }, (_, n) => ({ title: `Page ${n + 1}`, bullets: [], layout: n === 0 ? 'cover' : n === 4 ? 'summary' : 'bullets' }));
+  original.forEach(slide => syncElements(slide, true));
+  const result = applyEditPlan(original, { message: 'Added', operations: [
+    { action: 'add_slide', after: 3, title: 'Summary 1', bullets: ['Point 1'], layout: 'bullets' },
+    { action: 'add_slide', after: 4, title: 'Summary 2', bullets: ['Point 2'], layout: 'columns' },
+    { action: 'add_slide', after: 5, title: 'Summary 3', bullets: ['Point 3'], layout: 'summary' }
+  ] });
+  assert.equal(result.slides.length, 8);
+  assert.deepEqual(result.slides.map(slide => slide.title), ['Page 1', 'Page 2', 'Page 3', 'Page 4', 'Summary 1', 'Summary 2', 'Summary 3', 'Page 5']);
+  assert.equal(result.focusSlide, 4);
+  assert.equal(result.slides[4].elements.find(element => element.id === 'bullet-0').text, 'Point 1');
+  assert.equal(original.length, 5);
+});
+
+test('inserting beyond the page limit leaves the original deck unchanged', () => {
+  const original = sample();
+  const operations = Array.from({ length: 11 }, (_, n) => ({ action: 'add_slide', after: n + 1, title: `Added ${n}`, bullets: [] }));
+  assert.throws(() => applyEditPlan(original, { message: 'Too many', operations }), /最多 12 页/);
+  assert.equal(original.length, 2);
+});
