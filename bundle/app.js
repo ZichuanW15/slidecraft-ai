@@ -357,6 +357,7 @@ function restoreConversation(session) {
   activeSessionId = session.id;
   sessionTitle = session.title || '';
   deck = structuredClone(session.deck || []);
+  deck.forEach(slide => { if (!Array.isArray(slide.elements)) syncElements(slide, true); });
   sources.splice(0, sources.length, ...structuredClone(session.sources || []));
   chatTurns.splice(0, chatTurns.length, ...structuredClone(session.chatTurns || []));
   currentTopic = session.currentTopic || '';
@@ -643,7 +644,7 @@ async function generateDeck(topic) {
     updateChatMode();
     $('status').textContent = `已生成 ${deck.length} 页。可以编辑、切换主题并导出。`;
     pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
-  } catch (error) { $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
+  } catch (error) { deck = []; selected = 0; selectedElement = null; renderAll(); updateChatMode(); $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
   finally {
     $('chat-send').disabled = false;
     $('new-deck').disabled = false;

@@ -32,7 +32,9 @@ export function normalizeSlides(value) {
   return value.slides.map((slide, index) => {
     if (!slide || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 160 || !Array.isArray(slide.bullets) || slide.bullets.length > 8 || slide.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error(`第 ${index + 1} 页格式无效`);
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];
-    return { title: slide.title.trim(), bullets: slide.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
+    const normalized = { title: slide.title.trim(), bullets: slide.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
+    syncElements(normalized, true);
+    return normalized;
   });
 }
 

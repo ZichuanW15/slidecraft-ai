@@ -15,7 +15,8 @@ test('accepts a one-page deck and more than twelve pages', async () => {
   const single = normalizeSlides({ slides: [{ title: 'One page', bullets: ['Only point'] }] });
   assert.equal(single.length, 1);
   assert.equal(single[0].layout, 'cover');
-  single.forEach(slide => syncElements(slide, true));
+  assert.equal(single[0].elements.find(element => element.id === 'title').text, 'One page');
+  assert.equal(single[0].elements.find(element => element.id === 'bullet-0').text, 'Only point');
   const zip = await JSZip.loadAsync(await createPresentation(PptxGenJS, single).write({ outputType: 'nodebuffer' }));
   assert.equal(Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/.test(path)).length, 1);
   assert.equal(normalizeSlides({ slides: Array.from({ length: 13 }, (_, n) => ({ title: `Page ${n + 1}`, bullets: [] })) }).length, 13);
