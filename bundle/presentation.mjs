@@ -17,8 +17,23 @@ export function normalizeStyleColor(value, label = '颜色') {
 }
 export function normalizeBackgroundColor(value) { return normalizeStyleColor(value, '背景色'); }
 
+export function imageFromSource(sources, sourceIndex) {
+  if (!Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= sources.length) throw new Error('AI 指定了不存在的图片资料');
+  const source = sources[sourceIndex];
+  if (!source?.mime?.startsWith('image/') || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(source.data || '')) throw new Error('所选资料不是可插入的图片，请重新添加图片');
+  return { data: source.data, alt: source.name, r2Key: source.r2Key, mime: source.mime };
+}
+
+export function addSourceImage(slide, sources, spec, idFactory = () => crypto.randomUUID()) {
+  const image = imageFromSource(sources, spec.sourceIndex);
+  const position = { x: spec.x ?? .3, y: spec.y ?? .3, w: spec.w ?? .4, h: spec.h ?? .4 };
+  if (Object.values(position).some(value => typeof value !== 'number' || !Number.isFinite(value)) || position.w <= 0 || position.h <= 0 || position.x < 0 || position.y < 0 || position.x + position.w > 1 || position.y + position.h > 1) throw new Error('图片位置或尺寸无效');
+  slide.elements.push({ id: idFactory(), type: 'image', ...image, ...position, role: 'custom' });
+}
+
 export function slideColors(slide, themeKey = 'anna') {
   const theme = THEMES[themeKey] || THEMES.anna;
+  if (slide?.backgroundImage?.data) return { bg: theme.bg, ink: 'FFFFFF', muted: 'FFFFFF', custom: true };
   if (!/^[0-9a-f]{6}$/i.test(slide?.backgroundColor || '')) return { bg: theme.bg, ink: theme.ink, muted: theme.muted, custom: false };
   const bg = slide.backgroundColor.toUpperCase();
   const channels = [0, 2, 4].map(offset => parseInt(bg.slice(offset, offset + 2), 16) / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
@@ -27,13 +42,18 @@ export function slideColors(slide, themeKey = 'anna') {
   return { bg, ink, muted: ink, custom: true };
 }
 
-export function normalizeSlides(value) {
+export function normalizeSlides(value, sources = []) {
   if (!value || !Array.isArray(value.slides) || !value.slides.length) throw new Error('AI 未返回幻灯片页面');
   return value.slides.map((slide, index) => {
     if (!slide || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 160 || !Array.isArray(slide.bullets) || slide.bullets.length > 8 || slide.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error(`第 ${index + 1} 页格式无效`);
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];
     const normalized = { title: slide.title.trim(), bullets: slide.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
     syncElements(normalized, true);
+    if (slide.backgroundImageSource !== undefined) normalized.backgroundImage = imageFromSource(sources, slide.backgroundImageSource);
+    if (slide.images !== undefined) {
+      if (!Array.isArray(slide.images) || slide.images.length > 8) throw new Error(`第 ${index + 1} 页图片格式无效`);
+      slide.images.forEach(image => addSourceImage(normalized, sources, image));
+    }
     return normalized;
   });
 }
@@ -92,6 +112,10 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
     const slide = pptx.addSlide();
     const colors = slideColors(data, themeKey);
     slide.background = { color: colors.bg };
+    if (data.backgroundImage?.data) {
+      slide.addImage({ data: data.backgroundImage.data, x: 0, y: 0, w: 13.333, h: 7.5 });
+      slide.addShape(shape.rect, { x: 0, y: 0, w: 13.333, h: 7.5, line: { color: '000000', transparency: 100 }, fill: { color: '000000', transparency: 38 } });
+    }
     if (data.elements) {
       for (const element of [...data.elements].sort((a, b) => (a.type === 'shape' ? 0 : 1) - (b.type === 'shape' ? 0 : 1))) {
         const x = element.x * 13.333, y = element.y * 7.5, w = element.w * 13.333, h = element.h * 7.5;

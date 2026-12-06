@@ -1,6 +1,6 @@
-import { LAYOUTS, THEMES, FONT_FACES, SHAPE_TYPES, normalizeBackgroundColor, normalizeStyleColor, syncElements } from './presentation.mjs';
+import { LAYOUTS, THEMES, FONT_FACES, SHAPE_TYPES, normalizeBackgroundColor, normalizeStyleColor, syncElements, imageFromSource, addSourceImage } from './presentation.mjs';
 
-export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID()) {
+export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(), sources = []) {
   if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations)) throw new Error('AI 修改方案格式无效');
   const next = slides.map(slide => ({ ...slide, bullets: [...slide.bullets], elements: slide.elements.map(element => ({ ...element })) }));
   let focusSlide = null;
@@ -16,6 +16,11 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
       if (typeof op.title !== 'string' || !op.title.trim() || op.title.length > 160 || !Array.isArray(op.bullets) || op.bullets.length > 8 || op.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error('新增页面内容无效');
       const added = { title: op.title.trim(), bullets: op.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(op.layout) ? op.layout : 'bullets' };
       syncElements(added, true);
+      if (op.backgroundImageSource !== undefined) added.backgroundImage = imageFromSource(sources, op.backgroundImageSource);
+      if (op.images !== undefined) {
+        if (!Array.isArray(op.images) || op.images.length > 8) throw new Error('新增页面图片格式无效');
+        op.images.forEach(image => addSourceImage(added, sources, image, idFactory));
+      }
       next.splice(op.after + 1, 0, added);
       if (focusSlide === null) focusSlide = op.after + 1;
       continue;
@@ -66,6 +71,13 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
       syncElements(slide, true);
     } else if (['set_background', 'set_background_color', 'set_slide_background', 'change_background'].includes(op.action)) {
       slide.backgroundColor = normalizeBackgroundColor(op.color ?? op.backgroundColor ?? op.background);
+      delete slide.backgroundImage;
+    } else if (op.action === 'set_background_image') {
+      slide.backgroundImage = imageFromSource(sources, op.sourceIndex);
+    } else if (op.action === 'remove_background_image') {
+      delete slide.backgroundImage;
+    } else if (op.action === 'add_image') {
+      addSourceImage(slide, sources, op, idFactory);
     } else {
       throw new Error(`AI 返回了不支持的修改操作：${String(op.action).slice(0, 40)}`);
     }

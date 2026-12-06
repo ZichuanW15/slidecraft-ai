@@ -53,10 +53,13 @@ function renderPreview() {
   const root = $('preview');
   root.replaceChildren();
   root.dataset.theme = theme();
-  if (!deck.length) { root.style.removeProperty('background-color'); root.style.removeProperty('color'); root.style.removeProperty('--custom-bullet-bg'); root.removeAttribute('data-custom-bg'); root.append(item('生成后在这里预览页面', 'empty')); return; }
+  if (!deck.length) { root.style.removeProperty('background-color'); root.style.removeProperty('background-image'); root.style.removeProperty('color'); root.style.removeProperty('--custom-bullet-bg'); root.removeAttribute('data-custom-bg'); root.append(item('生成后在这里预览页面', 'empty')); return; }
   const slide = deck[selected];
   const colors = slideColors(slide, theme());
   root.style.setProperty('background-color', `#${colors.bg}`, 'important');
+  if (slide.backgroundImage?.data) root.style.setProperty('background-image', `linear-gradient(#00000061, #00000061), url("${slide.backgroundImage.data}")`, 'important');
+  else root.style.removeProperty('background-image');
+  root.style.setProperty('background-size', '100% 100%', 'important');
   root.style.setProperty('color', `#${colors.ink}`, 'important');
   root.style.setProperty('--custom-bullet-bg', colors.ink === 'FFFFFF' ? '#ffffff29' : '#00000017');
   if (colors.custom) root.dataset.customBg = ''; else root.removeAttribute('data-custom-bg');
@@ -103,7 +106,7 @@ function renderEditor() {
   if (!deck.length) return;
   $('edit-layout').value = deck[selected].layout;
   $('slide-background').value = `#${slideColors(deck[selected], theme()).bg}`;
-  $('reset-background').hidden = !deck[selected].backgroundColor;
+  $('reset-background').hidden = !deck[selected].backgroundColor && !deck[selected].backgroundImage;
 }
 function renderAll() { renderList(); renderPreview(); renderEditor(); }
 function currentElement() { return deck[selected]?.elements.find(element => element.id === selectedElement); }
@@ -132,8 +135,8 @@ function updateTextElement(element, text) {
   if (element.role === 'bullet') { const n = Number(element.id.split('-')[1]); deck[selected].bullets[n] = element.text; }
 }
 
-$('slide-background').addEventListener('input', () => { if (!deck.length) return; deck[selected].backgroundColor = $('slide-background').value.slice(1).toUpperCase(); renderPreview(); schedulePersist(); });
-$('reset-background').addEventListener('click', () => { if (!deck.length) return; delete deck[selected].backgroundColor; renderAll(); schedulePersist(); });
+$('slide-background').addEventListener('input', () => { if (!deck.length) return; deck[selected].backgroundColor = $('slide-background').value.slice(1).toUpperCase(); delete deck[selected].backgroundImage; renderPreview(); schedulePersist(); });
+$('reset-background').addEventListener('click', () => { if (!deck.length) return; delete deck[selected].backgroundColor; delete deck[selected].backgroundImage; renderAll(); schedulePersist(); });
 $('edit-layout').addEventListener('change', () => {
   if (!deck.length) return;
   deck[selected].layout = $('edit-layout').value;
@@ -284,11 +287,18 @@ function conversationMessages() {
 function hasConversation() { return deck.length || sources.length || conversationMessages().some(message => message.who === 'user'); }
 function snapshotConversation() {
   const messages = conversationMessages();
+  const savedDeck = structuredClone(deck);
+  const savedSources = structuredClone(sources);
+  for (const source of savedSources) if (source.r2Key) delete source.data;
+  for (const slide of savedDeck) {
+    if (slide.backgroundImage?.r2Key) delete slide.backgroundImage.data;
+    for (const element of slide.elements || []) if (element.type === 'image' && element.r2Key) delete element.data;
+  }
   return {
     id: activeSessionId,
     title: sessionTitle || (currentTopic || messages.find(message => message.who === 'user')?.text || '新演示文稿').split('\n')[0].slice(0, 48),
     updatedAt: Date.now(),
-    deck: structuredClone(deck), sources: structuredClone(sources), messages,
+    deck: savedDeck, sources: savedSources, messages,
     chatTurns: structuredClone(chatTurns), currentTopic, selected, selectedTemplateId,
     theme: theme(),
     calls, tokens, quota, draft: $('chat-input').value
@@ -311,7 +321,7 @@ function renderSessionList() {
       try {
         const saved = await sessionStore.get(session.id);
         if (!saved) throw new Error('找不到该对话');
-        restoreConversation(saved); renderSessionList(); showHistory(false);
+        await restoreConversation(saved); renderSessionList(); showHistory(false);
       } catch (error) { showHistoryError(`打开失败：${error.message}`); }
     });
     const rename = document.createElement('button'); rename.type = 'button'; rename.className = 'rename-button'; rename.textContent = '重命名'; rename.setAttribute('aria-label', `重命名：${session.title}`);
@@ -354,12 +364,32 @@ function persistConversation() {
   return saveQueue;
 }
 function schedulePersist() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { void persistConversation(); }, 450); }
-function restoreConversation(session) {
+async function restoreConversation(session) {
   activeSessionId = session.id;
   sessionTitle = session.title || '';
   deck = structuredClone(session.deck || []);
   deck.forEach(slide => { if (!Array.isArray(slide.elements)) syncElements(slide, true); });
   sources.splice(0, sources.length, ...structuredClone(session.sources || []));
+  const imageRefs = new Map();
+  for (const source of sources) if (source.r2Key && source.mime?.startsWith('image/')) imageRefs.set(source.r2Key, source);
+  for (const slide of deck) {
+    if (slide.backgroundImage?.r2Key) imageRefs.set(slide.backgroundImage.r2Key, slide.backgroundImage);
+    for (const element of slide.elements || []) if (element.type === 'image' && element.r2Key) imageRefs.set(element.r2Key, element);
+  }
+  for (const [r2Key, reference] of imageRefs) {
+    if (reference.data) continue;
+    const signed = await anna.upload.confirm({ r2_key: r2Key });
+    if (!signed?.download_url) throw new Error('历史图片链接已失效，请重新添加图片');
+    const response = await fetch(signed.download_url);
+    if (!response.ok) throw new Error('无法读取历史图片，请重新添加图片');
+    const blob = await response.blob();
+    const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
+    for (const source of sources) if (source.r2Key === r2Key) source.data = data;
+    for (const slide of deck) {
+      if (slide.backgroundImage?.r2Key === r2Key) slide.backgroundImage.data = data;
+      for (const element of slide.elements || []) if (element.r2Key === r2Key) element.data = data;
+    }
+  }
   chatTurns.splice(0, chatTurns.length, ...structuredClone(session.chatTurns || []));
   currentTopic = session.currentTopic || '';
   selected = Math.min(session.selected || 0, Math.max(0, deck.length - 1)); selectedElement = null;
@@ -492,7 +522,7 @@ function renderSources() {
     const details = document.createElement('details');
     details.className = 'source-item';
     const summary = document.createElement('summary');
-    summary.textContent = `${source.name}${source.truncated ? '（旧版文字已截取）' : ''}`;
+    summary.textContent = `${source.name}${source.mime?.startsWith('image/') ? '（可用于幻灯片）' : ''}${source.truncated ? '（旧版文字已截取）' : ''}`;
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '不再发送此文件';
@@ -503,13 +533,28 @@ function renderSources() {
       schedulePersist();
     });
     details.append(summary);
-    if (source.r2Key) details.append(item('原文件已添加。发送指令时由 Anna AI 读取文件。', 'source-info'));
+    if (source.r2Key) details.append(item(source.mime?.startsWith('image/') ? '图片已添加；可让 AI 将它插入页面或设为背景。' : '原文件已添加。发送指令时由 Anna AI 读取文件。', 'source-info'));
     else {
       const label = document.createElement('label'); label.textContent = '旧版提取文字（可修改）';
       const field = document.createElement('textarea'); field.value = source.text || ''; field.maxLength = MAX_SOURCE_CHARS; field.rows = 5;
       field.setAttribute('aria-label', `${source.name} 的旧版提取文字`);
       field.addEventListener('input', () => { source.text = field.value; updateSourceCount(); schedulePersist(); });
       details.append(label, field);
+    }
+    if (source.mime?.startsWith('image/')) {
+      const background = document.createElement('button'); background.type = 'button'; background.textContent = '设为当前页背景';
+      background.addEventListener('click', () => {
+        if (!deck.length || !source.data) { $('status').textContent = '请先生成页面，并确认图片已加载。'; return; }
+        deck[selected].backgroundImage = { data: source.data, alt: source.name, r2Key: source.r2Key, mime: source.mime };
+        selectedElement = null; renderAll(); schedulePersist();
+      });
+      const insert = document.createElement('button'); insert.type = 'button'; insert.textContent = '插入当前页';
+      insert.addEventListener('click', () => {
+        if (!deck.length || !source.data) { $('status').textContent = '请先生成页面，并确认图片已加载。'; return; }
+        const element = { id: crypto.randomUUID(), type: 'image', data: source.data, alt: source.name, r2Key: source.r2Key, mime: source.mime, x: .3, y: .3, w: .4, h: .4, role: 'custom' };
+        deck[selected].elements.push(element); selectedElement = element.id; renderAll(); schedulePersist();
+      });
+      details.append(background, insert);
     }
     details.append(remove);
     list.append(details);
@@ -579,9 +624,10 @@ $('chat-form').addEventListener('submit', async event => {
   $('new-deck').disabled = true;
   calls++;
   try {
-    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
-    const context = `当前视觉主题为${theme()}，共有${deck.length}页。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
-    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout)。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
+    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, hasBackgroundImage: !!slide.backgroundImage, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
+    const imageSources = sources.map((source, index) => source.mime?.startsWith('image/') ? { sourceIndex: index, name: source.name } : null).filter(Boolean);
+    const context = `当前视觉主题为${theme()}，共有${deck.length}页。可用图片资料：${JSON.stringify(imageSources)}。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_background_image(sourceIndex)、remove_background_image、add_image(sourceIndex,x?,y?,w?,h?)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout,backgroundImageSource?,images?)。图片必须引用可用图片资料中的 sourceIndex，从0开始；用户要求用上传图片做背景时用 set_background_image，要求插入图片时用 add_image。图片位置和尺寸是0到1的画布比例，必须在画布内。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
     const response = await completeWithSources(anna, sources, [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], addingPages ? 1800 : 1200);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
@@ -592,7 +638,7 @@ $('chat-form').addEventListener('submit', async event => {
     const raw = reply.content?.text;
     if (typeof raw !== 'string') throw new Error('AI 未返回修改方案');
     const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
-    const result = applyEditPlan(deck, parsed);
+    const result = applyEditPlan(deck, parsed, undefined, sources);
     deck = result.slides;
     if (result.theme) currentTheme = result.theme;
     if (result.focusSlide !== null) selected = result.focusSlide;
@@ -620,7 +666,7 @@ async function generateDeck(topic) {
   try {
     const sourceInstruction = sourceContext.text ? `${sourceContext.text}\n` : '';
     const response = await completeWithSources(anna, sources, [
-      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
+      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
     ], 4000);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
@@ -632,7 +678,7 @@ async function generateDeck(topic) {
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     const generated = JSON.parse(json);
     if (generated?.theme !== undefined && !Object.hasOwn(THEMES, generated.theme)) throw new Error('AI 返回了未知视觉主题');
-    deck = normalizeSlides(generated);
+    deck = normalizeSlides(generated, sources);
     const template = selectedTemplate();
     if (template) deck = applyTemplate(deck, template);
     currentTheme = template?.theme || (generated.theme in THEMES ? generated.theme : 'anna');

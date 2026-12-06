@@ -1,4 +1,5 @@
 export const MAX_DIRECT_FILE_BYTES = 8_000_000;
+export const MAX_EMBEDDED_IMAGE_BYTES = 2_000_000;
 const MIME_TYPES = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -25,9 +26,11 @@ export async function uploadSourceFile(file, upload, encode = readBase64) {
   const mime = MIME_TYPES[type];
   if (!mime) throw new Error('支持 PDF、DOCX、PPTX、TXT、Markdown 和 PNG/JPEG');
   if (file.size > MAX_DIRECT_FILE_BYTES) throw new Error('文件不能超过 8 MB');
-  const result = await upload.inline({ filename: file.name, mime_type: mime, content_b64: await encode(file), purpose: 'user_artifact' });
+  if (mime.startsWith('image/') && file.size > MAX_EMBEDDED_IMAGE_BYTES) throw new Error('要放入 PPT 的图片不能超过 2 MB，请压缩后重新添加');
+  const base64 = await encode(file);
+  const result = await upload.inline({ filename: file.name, mime_type: mime, content_b64: base64, purpose: 'user_artifact' });
   if (!result?.r2_key) throw new Error('Anna 未返回文件引用');
-  return { name: file.name, type, mime, size: file.size, r2Key: result.r2_key };
+  return { name: file.name, type, mime, size: file.size, r2Key: result.r2_key, ...(mime.startsWith('image/') ? { data: `data:${mime};base64,${base64}` } : {}) };
 }
 
 export async function completeWithSources(anna, sources, messages, maxTokens) {

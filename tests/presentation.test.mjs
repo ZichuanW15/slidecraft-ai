@@ -48,6 +48,18 @@ test('custom background is exported on the requested slide', async () => {
   assert.doesNotMatch(second, /C62828/);
 });
 
+test('uploaded image is rendered into generated PPTX as background and movable picture', async () => {
+  const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9l9kAAAAAASUVORK5CYII=';
+  const source = [{ name: 'cover.png', mime: 'image/png', data }];
+  const slides = normalizeSlides({ slides: [{ title: 'Picture cover', bullets: ['Text'], backgroundImageSource: 0, images: [{ sourceIndex: 0, x: .5, y: .5, w: .2, h: .2 }] }] }, source);
+  const zip = await JSZip.loadAsync(await createPresentation(PptxGenJS, slides).write({ outputType: 'nodebuffer' }));
+  const xml = await zip.files['ppt/slides/slide1.xml'].async('string');
+  assert.equal((xml.match(/<a:blip /g) || []).length, 2);
+  assert.match(xml, /Picture cover/);
+  assert.ok(Object.keys(zip.files).some(path => path.startsWith('ppt/media/')));
+  assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [], images: [{ sourceIndex: 1 }] }] }, source), /不存在的图片资料/);
+});
+
 test('text style, bullet card and shapes are written as editable PPTX objects', async () => {
   const slides = normalizeSlides({ slides: [{ title: 'Styled', bullets: ['Highlighted point'] }, { title: 'End', bullets: [] }] }, 2);
   slides.forEach(slide => syncElements(slide, true));

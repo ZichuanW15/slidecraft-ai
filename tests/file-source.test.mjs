@@ -13,6 +13,13 @@ test('uploads the original DOCX bytes without extracting text', async () => {
   assert.equal(source.text, undefined);
 });
 
+test('keeps a small uploaded image for both AI attachment and editable slide output', async () => {
+  const source = await uploadSourceFile({ name: 'photo.png', size: 120, type: 'image/png' }, { inline: async () => ({ r2_key: 'photo-key' }) }, async () => 'aGVsbG8=');
+  assert.equal(source.r2Key, 'photo-key');
+  assert.equal(source.data, 'data:image/png;base64,aGVsbG8=');
+  await assert.rejects(uploadSourceFile({ name: 'huge.png', size: 2_000_001 }, { inline: async () => ({ r2_key: 'x' }) }), /2 MB/);
+});
+
 test('sends attached original file through Anna conversation and collects JSON', async () => {
   const calls = [];
   const stream = {

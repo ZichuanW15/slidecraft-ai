@@ -80,3 +80,16 @@ test('AI can insert beyond the former twelve-page limit', () => {
   assert.equal(result.slides.length, 13);
   assert.equal(original.length, 2);
 });
+
+test('AI can set an uploaded image as background and insert it as a movable image', () => {
+  const source = { name: 'cover.png', mime: 'image/png', data: 'data:image/png;base64,aGVsbG8=' };
+  const original = sample();
+  const result = applyEditPlan(original, { message: 'Added image', operations: [
+    { slide: 0, action: 'set_background_image', sourceIndex: 0 },
+    { slide: 1, action: 'add_image', sourceIndex: 0, x: .4, y: .3, w: .3, h: .4 }
+  ] }, () => 'image-1', [source]);
+  assert.equal(result.slides[0].backgroundImage.data, source.data);
+  assert.equal(result.slides[1].elements.find(x => x.id === 'image-1').data, source.data);
+  assert.equal(original[0].backgroundImage, undefined);
+  assert.throws(() => applyEditPlan(original, { message: '', operations: [{ slide: 0, action: 'set_background_image', sourceIndex: 2 }] }, undefined, [source]), /不存在的图片资料/);
+});
