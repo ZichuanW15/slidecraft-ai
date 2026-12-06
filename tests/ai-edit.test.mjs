@@ -93,3 +93,22 @@ test('AI can set an uploaded image as background and insert it as a movable imag
   assert.equal(original[0].backgroundImage, undefined);
   assert.throws(() => applyEditPlan(original, { message: '', operations: [{ slide: 0, action: 'set_background_image', sourceIndex: 2 }] }, undefined, [source]), /不存在的图片资料/);
 });
+
+test('deleting multiple bullets keeps original IDs stable until the edit plan finishes', () => {
+  const original = normalizeSlides({ slides: [{ title: 'Title', bullets: ['A', 'B', 'C'] }] });
+  const result = applyEditPlan(original, { message: 'Removed', operations: [
+    { slide: 0, action: 'delete_element', id: 'bullet-0' },
+    { slide: 0, action: 'delete_element', id: 'bullet-1' },
+    { slide: 0, action: 'delete_element', id: 'bullet-1' }
+  ] });
+  assert.deepEqual(result.slides[0].bullets, ['C']);
+  assert.equal(result.slides[0].elements.find(element => element.id === 'bullet-0').text, 'C');
+  assert.deepEqual(original[0].bullets, ['A', 'B', 'C']);
+});
+
+test('a missing AI element ID can resolve by unique original text without guessing', () => {
+  const original = normalizeSlides({ slides: [{ title: 'Title', bullets: ['First', 'Second'] }] });
+  const result = applyEditPlan(original, { message: 'Removed', operations: [{ slide: 0, action: 'delete_element', id: 'imagined-id', matchText: 'Second' }] });
+  assert.deepEqual(result.slides[0].bullets, ['First']);
+  assert.throws(() => applyEditPlan(original, { message: 'Bad', operations: [{ slide: 0, action: 'delete_element', id: 'imagined-id' }] }), /当前页可用/);
+});

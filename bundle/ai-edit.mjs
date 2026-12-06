@@ -1,8 +1,28 @@
 import { LAYOUTS, THEMES, FONT_FACES, SHAPE_TYPES, normalizeBackgroundColor, normalizeStyleColor, syncElements, imageFromSource, addSourceImage } from './presentation.mjs';
 
+function targetElement(slide, op, type) {
+  const candidates = slide.elements.filter(element => !type || element.type === type);
+  const byId = candidates.find(element => element.id === op.id);
+  const originalText = typeof op.matchText === 'string' ? op.matchText.trim() : '';
+  if (originalText) {
+    const byText = candidates.filter(element => element.type === 'text' && element.text.trim() === originalText);
+    if (byText.length === 1) return byText[0];
+    if (byText.length > 1 && byId && byText.includes(byId)) return byId;
+    if (byText.length > 1) throw new Error('相同原文字对应多个元素，请明确指定元素 ID');
+  }
+  if (byId) return byId;
+  if (op.role === 'title') {
+    const title = candidates.find(element => element.id === 'title');
+    if (title) return title;
+  }
+  const available = candidates.slice(0, 8).map(element => element.id).join('、');
+  throw new Error(`AI 指定了不存在的元素 ID“${String(op.id ?? '').slice(0, 40)}”；当前页可用：${available || '无'}`);
+}
+
 export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(), sources = []) {
   if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations)) throw new Error('AI 修改方案格式无效');
   const next = slides.map(slide => ({ ...slide, bullets: [...slide.bullets], elements: slide.elements.map(element => ({ ...element })) }));
+  const removedIds = new WeakMap();
   let focusSlide = null;
   let theme = null;
   for (const op of plan.operations) {
@@ -29,18 +49,16 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
     if (focusSlide === null) focusSlide = op.slide;
     const slide = next[op.slide];
     if (op.action === 'set_text') {
-      if (typeof op.id !== 'string' || typeof op.text !== 'string' || op.text.length > 500) throw new Error('文字修改参数无效');
-      const element = slide.elements.find(x => x.id === op.id && x.type === 'text');
-      if (!element) throw new Error('AI 指定了不存在的文字');
+      if (typeof op.text !== 'string' || op.text.length > 500) throw new Error('文字修改参数无效');
+      const element = targetElement(slide, op, 'text');
       element.text = op.text;
-      if (op.id === 'title') slide.title = op.text || '无标题';
-      if (element.role === 'bullet') slide.bullets[Number(op.id.split('-')[1])] = op.text;
+      if (element.id === 'title') slide.title = op.text || '无标题';
+      if (element.role === 'bullet') slide.bullets = slide.elements.filter(x => x.role === 'bullet').map(x => x.text);
     } else if (op.action === 'add_text') {
       if (typeof op.text !== 'string' || !op.text.trim() || op.text.length > 500) throw new Error('新增文字无效');
       slide.elements.push({ id: idFactory(), type: 'text', text: op.text, x: .25, y: .35, w: .5, h: .12, fontSize: 22, role: 'custom' });
     } else if (op.action === 'set_text_style') {
-      const element = slide.elements.find(x => x.id === op.id && x.type === 'text');
-      if (!element) throw new Error('AI 指定了不存在的文字');
+      const element = targetElement(slide, op, 'text');
       if (!['fontFace', 'fontSize', 'color', 'bold'].some(key => key in op)) throw new Error('文字样式参数无效');
       if ('fontFace' in op) { if (!FONT_FACES.includes(op.fontFace)) throw new Error('AI 指定了未知字体'); element.fontFace = op.fontFace; }
       if ('fontSize' in op) { if (!Number.isInteger(op.fontSize) || op.fontSize < 10 || op.fontSize > 60) throw new Error('字号需要在 10–60 之间'); element.fontSize = op.fontSize; }
@@ -50,21 +68,18 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
       if (!SHAPE_TYPES.includes(op.shape)) throw new Error('AI 指定了未知图形');
       slide.elements.push({ id: idFactory(), type: 'shape', shape: op.shape, fillColor: normalizeStyleColor(op.color, '填充色'), x: .3, y: .35, w: .28, h: .2, role: 'custom' });
     } else if (op.action === 'set_shape_style') {
-      const element = slide.elements.find(x => x.id === op.id && x.type === 'shape');
-      if (!element) throw new Error('AI 指定了不存在的图形');
+      const element = targetElement(slide, op, 'shape');
       if ('shape' in op) { if (!SHAPE_TYPES.includes(op.shape)) throw new Error('AI 指定了未知图形'); element.shape = op.shape; }
       if ('color' in op) element.fillColor = normalizeStyleColor(op.color, '填充色');
       if (!('shape' in op) && !('color' in op)) throw new Error('图形样式参数无效');
     } else if (op.action === 'delete_element') {
-      if (typeof op.id !== 'string' || !slide.elements.some(x => x.id === op.id)) throw new Error('AI 指定了不存在的元素');
-      const removed = slide.elements.find(x => x.id === op.id);
-      slide.elements = slide.elements.filter(x => x.id !== op.id);
+      if (typeof op.id === 'string' && removedIds.get(slide)?.has(op.id)) continue;
+      const removed = targetElement(slide, op);
+      slide.elements = slide.elements.filter(x => x !== removed);
+      if (!removedIds.has(slide)) removedIds.set(slide, new Set());
+      removedIds.get(slide).add(removed.id);
       if (removed.id === 'title') slide.title = '无标题';
-      if (removed.role === 'bullet') {
-        const remaining = slide.elements.filter(x => x.role === 'bullet');
-        remaining.forEach((x, n) => { x.id = `bullet-${n}`; });
-        slide.bullets = remaining.map(x => x.text);
-      }
+      if (removed.role === 'bullet') slide.bullets = slide.elements.filter(x => x.role === 'bullet').map(x => x.text);
     } else if (op.action === 'set_layout') {
       if (!LAYOUTS.includes(op.layout)) throw new Error('AI 指定了未知排版');
       slide.layout = op.layout;
@@ -82,5 +97,6 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
       throw new Error(`AI 返回了不支持的修改操作：${String(op.action).slice(0, 40)}`);
     }
   }
+  for (const slide of next) slide.elements.filter(element => element.role === 'bullet').forEach((element, index) => { element.id = `bullet-${index}`; });
   return { slides: next, message: plan.message.slice(0, 500), focusSlide, theme };
 }

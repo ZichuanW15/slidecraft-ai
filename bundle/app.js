@@ -346,7 +346,22 @@ function renderSessionList() {
         } catch (error) { showHistoryError(`重命名失败：${error.message}`); save.disabled = false; }
       });
     });
-    row.append(button, rename); list.append(row);
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'delete-history-button'; remove.textContent = '删除'; remove.setAttribute('aria-label', `删除历史对话：${session.title}`);
+    remove.addEventListener('click', async () => {
+      if ($('chat-send').disabled || $('source-file').disabled) return;
+      if (!window.confirm(`永久删除历史对话“${session.title || '未命名对话'}”？`)) return;
+      remove.disabled = true;
+      try {
+        if (await persistConversation() === false) throw new Error('当前对话尚未保存');
+        await sessionStore.remove(session.id);
+        sessions = await sessionStore.all();
+        if (session.id === activeSessionId) clearCurrentConversation(true);
+        else renderSessionList();
+        showHistoryError('');
+        $('status').textContent = `已删除历史对话“${session.title || '未命名对话'}”。`;
+      } catch (error) { showHistoryError(`删除失败：${error.message}`); remove.disabled = false; }
+    });
+    row.append(button, rename, remove); list.append(row);
   }
   if (!matches.length) list.append(item(query ? '没有匹配的对话' : '暂无历史对话', 'history-empty'));
 }
@@ -640,17 +655,21 @@ $('source-file').addEventListener('change', async event => {
     if (added) schedulePersist();
   } finally { $('source-file').disabled = false; }
 });
-$('new-deck').addEventListener('click', async () => {
-  if ($('chat-send').disabled || $('source-file').disabled) return;
-  $('new-deck').disabled = true;
-  if (await persistConversation() === false) { $('new-deck').disabled = false; return; }
+function clearCurrentConversation(keepHistory = false) {
+  clearTimeout(saveTimer);
   activeSessionId = crypto.randomUUID(); sessionTitle = '';
   deck = []; selected = 0; selectedElement = null; currentTopic = ''; chatTurns.length = 0;
   selectedTemplateId = null; currentTheme = 'anna';
   sources.splice(0); calls = 0; tokens = 0; quota = 0;
   $('chat-history').replaceChildren(); appendChat(greeting, 'assistant');
   $('chat-input').value = ''; $('source-file').value = '';
-  renderSources(); renderAll(); updateChatMode(); renderSessionList(); showHistory(false);
+  renderSources(); renderAll(); updateChatMode(); renderSessionList(); if (!keepHistory) showHistory(false);
+}
+$('new-deck').addEventListener('click', async () => {
+  if ($('chat-send').disabled || $('source-file').disabled) return;
+  $('new-deck').disabled = true;
+  if (await persistConversation() === false) { $('new-deck').disabled = false; return; }
+  clearCurrentConversation();
   $('status').textContent = '新对话已开始。输入主题即可生成演示文稿。';
   $('new-deck').disabled = false;
   $('chat-input').focus();
@@ -685,7 +704,7 @@ $('chat-form').addEventListener('submit', async event => {
   try {
     const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, hasBackgroundImage: !!slide.backgroundImage, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
     const imageSources = sources.map((source, index) => source.mime?.startsWith('image/') ? { sourceIndex: index, name: source.name } : null).filter(Boolean);
-    const context = `当前视觉主题为${theme()}，共有${deck.length}页。可用图片资料：${JSON.stringify(imageSources)}。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
+    const context = `当前视觉主题为${theme()}，共有${deck.length}页。可用图片资料：${JSON.stringify(imageSources)}。当前演示文稿：${JSON.stringify(summary)}\n元素定位：删除或修改元素时，id 必须来自目标页 elements 中现有的 id，不能自造；可附 matchText 填元素修改前的完整文字，以便校验和唯一定位。一次删除多个要点时沿用上面列出的原始 id。\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
     const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_background_image(sourceIndex)、remove_background_image、add_image(sourceIndex,x?,y?,w?,h?)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout,backgroundImageSource?,images?)。图片必须引用可用图片资料中的 sourceIndex，从0开始；用户要求用上传图片做背景时用 set_background_image，要求插入图片时用 add_image。图片位置和尺寸是0到1的画布比例，必须在画布内。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
     const response = await completeWithSources(anna, sources, [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], addingPages ? 1800 : 1200);
