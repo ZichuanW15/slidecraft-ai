@@ -19,12 +19,16 @@ function targetElement(slide, op, type) {
   throw new Error(`AI 指定了不存在的元素 ID“${String(op.id ?? '').slice(0, 40)}”；当前页可用：${available || '无'}`);
 }
 
-export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(), sources = []) {
+export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(), sources = [], allowGeneratedImages = false) {
   if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations)) throw new Error('AI 修改方案格式无效');
   const next = slides.map(slide => ({ ...slide, bullets: [...slide.bullets], elements: slide.elements.map(element => ({ ...element })) }));
   const removedIds = new WeakMap();
   let focusSlide = null;
   let theme = null;
+  const pendingImages = [];
+  const addedSlides = [];
+  const canUseImage = index => Number.isInteger(index) && sources[index]?.mime?.startsWith('image/') && !!sources[index].data;
+  const requestImage = (slide, background, prompt) => pendingImages.push({ slide, background, prompt: typeof prompt === 'string' ? prompt.slice(0, 500) : '' });
   for (const op of plan.operations) {
     if (op.action === 'set_theme') {
       if (!Object.hasOwn(THEMES, op.theme)) throw new Error('AI 指定了未知视觉主题');
@@ -33,15 +37,24 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
     }
     if (op.action === 'add_slide' || op.action === 'insert_slide') {
       if (!Number.isInteger(op.after) || op.after < -1 || op.after >= next.length) throw new Error('AI 指定了不存在的插入位置');
-      if (typeof op.title !== 'string' || !op.title.trim() || op.title.length > 160 || !Array.isArray(op.bullets) || op.bullets.length > 8 || op.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error('新增页面内容无效');
-      const added = { title: op.title.trim(), bullets: op.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(op.layout) ? op.layout : 'bullets' };
+      const bullets = op.bullets ?? [];
+      if (typeof op.title !== 'string' || !op.title.trim() || op.title.length > 160 || !Array.isArray(bullets) || bullets.length > 8 || bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error('新增页面内容无效');
+      const added = { title: op.title.trim(), bullets: bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(op.layout) ? op.layout : 'bullets' };
       syncElements(added, true);
-      if (op.backgroundImageSource !== undefined) added.backgroundImage = imageFromSource(sources, op.backgroundImageSource);
+      if (op.backgroundImageSource !== undefined) {
+        if (allowGeneratedImages && !canUseImage(op.backgroundImageSource)) requestImage(added, true, op.backgroundImagePrompt);
+        else added.backgroundImage = imageFromSource(sources, op.backgroundImageSource);
+      } else if (allowGeneratedImages && op.backgroundImagePrompt) requestImage(added, true, op.backgroundImagePrompt);
       if (op.images !== undefined) {
         if (!Array.isArray(op.images) || op.images.length > 8) throw new Error('新增页面图片格式无效');
-        op.images.forEach(image => addSourceImage(added, sources, image, idFactory));
+        op.images.forEach(image => {
+          if (allowGeneratedImages && !canUseImage(image?.sourceIndex)) requestImage(added, false, image?.prompt || op.imagePrompt);
+          else addSourceImage(added, sources, image, idFactory);
+        });
       }
+      if (allowGeneratedImages && op.imagePrompt && !op.images?.length) requestImage(added, false, op.imagePrompt);
       next.splice(op.after + 1, 0, added);
+      addedSlides.push(added);
       if (focusSlide === null) focusSlide = op.after + 1;
       continue;
     }
@@ -88,15 +101,21 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
       slide.backgroundColor = normalizeBackgroundColor(op.color ?? op.backgroundColor ?? op.background);
       delete slide.backgroundImage;
     } else if (op.action === 'set_background_image') {
-      slide.backgroundImage = imageFromSource(sources, op.sourceIndex);
+      if (allowGeneratedImages && !canUseImage(op.sourceIndex)) requestImage(slide, true, op.prompt);
+      else slide.backgroundImage = imageFromSource(sources, op.sourceIndex);
     } else if (op.action === 'remove_background_image') {
       delete slide.backgroundImage;
     } else if (op.action === 'add_image') {
-      addSourceImage(slide, sources, op, idFactory);
+      if (allowGeneratedImages && !canUseImage(op.sourceIndex)) requestImage(slide, false, op.prompt);
+      else addSourceImage(slide, sources, op, idFactory);
+    } else if (allowGeneratedImages && op.action === 'generate_image') {
+      requestImage(slide, false, op.prompt);
+    } else if (allowGeneratedImages && op.action === 'generate_background_image') {
+      requestImage(slide, true, op.prompt);
     } else {
       throw new Error(`AI 返回了不支持的修改操作：${String(op.action).slice(0, 40)}`);
     }
   }
   for (const slide of next) slide.elements.filter(element => element.role === 'bullet').forEach((element, index) => { element.id = `bullet-${index}`; });
-  return { slides: next, message: plan.message.slice(0, 500), focusSlide, theme };
+  return { slides: next, message: plan.message.slice(0, 500), focusSlide, theme, insertedSlides: addedSlides.map(slide => next.indexOf(slide)), imageRequests: pendingImages.map(request => ({ ...request, slide: next.indexOf(request.slide) })) };
 }

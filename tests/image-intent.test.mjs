@@ -7,6 +7,7 @@ test('explicit image generation targets a numbered slide without inventing a sou
   assert.equal(imageGenerationIntent('帮我随便生成一张图片放在06', 8, 0).slide, 5);
   assert.equal(imageGenerationIntent('第 2 页画一张插画', 8, 0).slide, 1);
   assert.equal(imageGenerationIntent('把上传的图片放在第2页', 8, 0), null);
+  assert.equal(imageGenerationIntent('新增第5页并生成一张图片', 4, 0), null);
   assert.throws(() => imageGenerationIntent('生成图片放在第9页', 8, 0), /不存在/);
 });
 

@@ -69,6 +69,7 @@ test('AI can insert three source summary slides after page four', () => {
   assert.equal(result.slides.length, 8);
   assert.deepEqual(result.slides.map(slide => slide.title), ['Page 1', 'Page 2', 'Page 3', 'Page 4', 'Summary 1', 'Summary 2', 'Summary 3', 'Page 5']);
   assert.equal(result.focusSlide, 4);
+  assert.deepEqual(result.insertedSlides, [4, 5, 6]);
   assert.equal(result.slides[4].elements.find(element => element.id === 'bullet-0').text, 'Point 1');
   assert.equal(original.length, 5);
 });
@@ -92,6 +93,19 @@ test('AI can set an uploaded image as background and insert it as a movable imag
   assert.equal(result.slides[1].elements.find(x => x.id === 'image-1').data, source.data);
   assert.equal(original[0].backgroundImage, undefined);
   assert.throws(() => applyEditPlan(original, { message: '', operations: [{ slide: 0, action: 'set_background_image', sourceIndex: 2 }] }, undefined, [source]), /不存在的图片资料/);
+});
+
+test('adding page five with requested background and picture tolerates invented source indexes', () => {
+  const original = normalizeSlides({ slides: Array.from({ length: 4 }, (_, index) => ({ title: `Page ${index + 1}`, bullets: [] })) });
+  const result = applyEditPlan(original, { message: 'Added image page', operations: [
+    { action: 'add_slide', after: 3, title: 'Picture explanation', bullets: ['Image caption'], backgroundImageSource: 7, images: [{ sourceIndex: 9 }] }
+  ] }, () => 'new-picture', [], true);
+  assert.equal(result.slides.length, 5);
+  assert.equal(result.slides[4].title, 'Picture explanation');
+  assert.deepEqual(result.imageRequests.map(request => ({ slide: request.slide, background: request.background })), [
+    { slide: 4, background: true }, { slide: 4, background: false }
+  ]);
+  assert.equal(original.length, 4);
 });
 
 test('deleting multiple bullets keeps original IDs stable until the edit plan finishes', () => {

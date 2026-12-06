@@ -1,5 +1,5 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
-import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT, addSourceImage, elementLayer } from './presentation.mjs';
+import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT, addSourceImage, imageFromSource, elementLayer } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
 import { MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS } from './source-context.mjs';
@@ -788,11 +788,17 @@ $('chat-form').addEventListener('submit', async event => {
   calls++;
   try {
     const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, hasBackgroundImage: !!slide.backgroundImage, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
-    const imageSources = sources.map((source, index) => source.mime?.startsWith('image/') ? { sourceIndex: index, name: source.name } : null).filter(Boolean);
+    const reusableImages = deck.flatMap((slide, slideIndex) => slide.elements.filter(element => element.type === 'image' && element.data).map(element => ({ ...element, name: `第${slideIndex + 1}页已有图片`, mime: element.mime || element.data?.match(/^data:([^;]+);/)?.[1] })));
+    const imageInputs = [...sources, ...reusableImages];
+    const imageSources = imageInputs.map((source, index) => source.mime?.startsWith('image/') ? { sourceIndex: index, name: source.name } : null).filter(Boolean);
+    const wantsBackgroundImage = /背景/.test(instruction) && !/(?:不要|不需要|无需)背景/.test(instruction);
+    const wantsForegroundImage = /图片|图像|照片|插画|配图/.test(instruction) && !/(?:不要|不需要|无需)图片/.test(instruction);
+    const wantsMedia = wantsBackgroundImage || wantsForegroundImage;
     const context = `当前视觉主题为${theme()}，共有${deck.length}页。可用图片资料：${JSON.stringify(imageSources)}。当前演示文稿：${JSON.stringify(summary)}\n元素定位：删除或修改元素时，id 必须来自目标页 elements 中现有的 id，不能自造；可附 matchText 填元素修改前的完整文字，以便校验和唯一定位。一次删除多个要点时沿用上面列出的原始 id。\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
     const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_background_image(sourceIndex)、remove_background_image、add_image(sourceIndex,x?,y?,w?,h?)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout,backgroundImageSource?,images?)。图片必须引用可用图片资料中的 sourceIndex，从0开始；用户要求用上传图片做背景时用 set_background_image，要求插入图片时用 add_image。图片位置和尺寸是0到1的画布比例，必须在画布内；图片与文字不要重叠。可用 freeform 排版来自由构图。若用户要求新生成图片，不要凭空填 sourceIndex；图片生成由应用单独处理。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
-    const response = await completeWithSources(anna, sources, [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], addingPages ? 1800 : 1200);
+    const imageGuidance = wantsMedia ? '\n如需新图片，在 add_slide 中使用 imagePrompt 或 backgroundImagePrompt，或使用 generate_image / generate_background_image 操作，附上 prompt；图片注解写入 bullets 或 add_text。没有可用图片资料时，绝不能捏造 sourceIndex。用户同时要求背景和配图时，分别指定生成意图；应用最多生成两张。' : '';
+    const response = await completeWithSources(anna, sources, [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request + imageGuidance } }], addingPages ? 1800 : 1200);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
     tokens += reply.usage?.totalTokens || 0;
@@ -801,7 +807,25 @@ $('chat-form').addEventListener('submit', async event => {
     const raw = reply.content?.text;
     if (typeof raw !== 'string') throw new Error('AI 未返回修改方案');
     const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
-    const result = applyEditPlan(deck, parsed, undefined, sources);
+    const result = applyEditPlan(deck, parsed, undefined, imageInputs, wantsMedia);
+    const targetIndex = result.insertedSlides[0] ?? result.focusSlide ?? selected;
+    const target = result.slides[targetIndex];
+    const requests = [...result.imageRequests];
+    if (result.insertedSlides.length && target) {
+      if (wantsBackgroundImage && !target.backgroundImage && !requests.some(request => request.slide === targetIndex && request.background)) requests.push({ slide: targetIndex, background: true, prompt: '' });
+      if (wantsForegroundImage && !target.elements.some(element => element.type === 'image') && !requests.some(request => request.slide === targetIndex && !request.background)) requests.push({ slide: targetIndex, background: false, prompt: '' });
+    }
+    const imageErrors = [];
+    for (const request of requests.slice(0, 2)) {
+      try {
+        const page = result.slides[request.slide];
+        if (!page) throw new Error('目标页面不存在');
+        const prompt = `${request.prompt || instruction}。为演示文稿第 ${request.slide + 1} 页“${page.title}”制作${request.background ? '背景图' : '主题配图'}。${request.background ? '保持主体简洁，并为文字留出空白区域。' : '不要在图中绘制文字。'}`;
+        const source = await createGeneratedImageSource(prompt);
+        if (request.background) page.backgroundImage = imageFromSource([source], 0);
+        else addSourceImage(page, [source], { sourceIndex: 0 });
+      } catch (error) { imageErrors.push(llmErrorMessage(error)); }
+    }
     const nextTheme = result.theme || theme();
     const file = await createDeckFile(window.PptxGenJS, window.JSZip, result.slides, nextTheme);
     const imported = await importDeckFile(file, window.JSZip);
@@ -810,7 +834,7 @@ $('chat-form').addEventListener('submit', async event => {
     if (result.focusSlide !== null) selected = result.focusSlide;
     selectedElement = null;
     renderAll();
-    pending.textContent = result.message || '修改已完成。';
+    pending.textContent = `${result.message || '修改已完成。'}${imageErrors.length ? ` 图片生成失败：${imageErrors.join('；')}。新增内容已保留，可单独重试图片。` : ''}`;
     chatTurns.push({ user: instruction, assistant: pending.textContent });
   } catch (error) { pending.textContent = `修改失败：${llmErrorMessage(error)}。原页面已保留，请手动重试。`; $('chat-input').value = instruction; }
   finally {
