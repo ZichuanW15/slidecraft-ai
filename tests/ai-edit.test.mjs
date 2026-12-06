@@ -50,6 +50,14 @@ test('AI can edit text styles and add an editable shape', () => {
   assert.throws(() => applyEditPlan(original, { message: '', operations: [{ slide: 0, action: 'set_text_style', id: 'title', fontFace: 'Unknown' }] }), /未知字体/);
 });
 
+test('AI can switch the presentation theme without specifying a slide', () => {
+  const original = sample();
+  const result = applyEditPlan(original, { message: '深海主题', operations: [{ action: 'set_theme', theme: 'midnight' }] });
+  assert.equal(result.theme, 'midnight');
+  assert.equal(result.slides.length, 2);
+  assert.throws(() => applyEditPlan(original, { message: '', operations: [{ action: 'set_theme', theme: 'unknown' }] }), /未知视觉主题/);
+});
+
 test('AI can insert three source summary slides after page four', () => {
   const original = Array.from({ length: 5 }, (_, n) => ({ title: `Page ${n + 1}`, bullets: [], layout: n === 0 ? 'cover' : n === 4 ? 'summary' : 'bullets' }));
   original.forEach(slide => syncElements(slide, true));

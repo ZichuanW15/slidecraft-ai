@@ -24,7 +24,8 @@ const sources = [];
 let templateStorage;
 try { templateStorage = window.localStorage; } catch { /* The library can still show built-in templates. */ }
 const customTemplates = loadTemplates(templateStorage);
-let selectedTemplateId = BUILTIN_TEMPLATES[0].id;
+let selectedTemplateId = null;
+let currentTheme = 'anna';
 let calls = 0;
 let tokens = 0;
 let quota = 0;
@@ -45,7 +46,7 @@ function llmErrorMessage(error) {
   return message;
 }
 
-function theme() { return $('style').value in THEMES ? $('style').value : 'anna'; }
+function theme() { return currentTheme in THEMES ? currentTheme : 'anna'; }
 function item(text, className = '') { const el = document.createElement('div'); el.textContent = text; el.className = className; return el; }
 function renderPreview() {
   const root = $('preview');
@@ -130,7 +131,6 @@ function updateTextElement(element, text) {
   if (element.role === 'bullet') { const n = Number(element.id.split('-')[1]); deck[selected].bullets[n] = element.text; }
 }
 
-$('style').addEventListener('change', () => { renderPreview(); schedulePersist(); });
 $('slide-background').addEventListener('input', () => { if (!deck.length) return; deck[selected].backgroundColor = $('slide-background').value.slice(1).toUpperCase(); renderPreview(); schedulePersist(); });
 $('reset-background').addEventListener('click', () => { if (!deck.length) return; delete deck[selected].backgroundColor; renderAll(); schedulePersist(); });
 $('edit-layout').addEventListener('change', () => {
@@ -289,7 +289,7 @@ function snapshotConversation() {
     updatedAt: Date.now(),
     deck: structuredClone(deck), sources: structuredClone(sources), messages,
     chatTurns: structuredClone(chatTurns), currentTopic, selected, selectedTemplateId,
-    theme: $('style').value, audience: $('audience').value, language: $('language').value,
+    theme: theme(),
     calls, tokens, quota, draft: $('chat-input').value
   };
 }
@@ -361,15 +361,13 @@ function restoreConversation(session) {
   chatTurns.splice(0, chatTurns.length, ...structuredClone(session.chatTurns || []));
   currentTopic = session.currentTopic || '';
   selected = Math.min(session.selected || 0, Math.max(0, deck.length - 1)); selectedElement = null;
-  selectedTemplateId = allTemplates().some(template => template.id === session.selectedTemplateId) ? session.selectedTemplateId : BUILTIN_TEMPLATES[0].id;
-  $('style').value = session.theme in THEMES ? session.theme : 'anna';
-  $('audience').value = session.audience || '普通听众'; $('language').value = session.language || 'zh-CN';
+  selectedTemplateId = allTemplates().some(template => template.id === session.selectedTemplateId) ? session.selectedTemplateId : null;
+  currentTheme = session.theme in THEMES ? session.theme : 'anna';
   calls = session.calls || 0; tokens = session.tokens || 0; quota = session.quota || 0;
   $('chat-history').replaceChildren();
   for (const message of session.messages || []) appendChat(message.text, message.who);
   if (!$('chat-history').children.length) appendChat(greeting, 'assistant');
   $('chat-input').value = session.draft || '';
-  $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
   renderSources(); renderAll(); updateChatMode();
   $('status').textContent = '已打开历史对话。';
 }
@@ -378,7 +376,7 @@ async function initializeHistory() {
   renderSessionList();
 }
 function allTemplates() { return [...BUILTIN_TEMPLATES, ...customTemplates]; }
-function selectedTemplate() { return allTemplates().find(template => template.id === selectedTemplateId) || BUILTIN_TEMPLATES[0]; }
+function selectedTemplate() { return allTemplates().find(template => template.id === selectedTemplateId) || null; }
 function renderTemplateLibrary() {
   const list = $('template-list');
   list.replaceChildren();
@@ -400,8 +398,8 @@ function renderTemplateLibrary() {
     const meta = item(`${template.slides.length} 页版式 · ${THEMES[template.theme].name}${template.id.startsWith('builtin-') ? ' · 内置' : ' · 我的模板'}`, 'template-meta');
     info.append(name, meta);
     const actions = document.createElement('div'); actions.className = 'template-card-actions';
-    const choose = document.createElement('button'); choose.type = 'button'; choose.textContent = template.id === selectedTemplateId ? '已选用' : '选用';
-    choose.addEventListener('click', () => { selectedTemplateId = template.id; renderTemplateLibrary(); $('template-status').textContent = `已选用“${template.name}”，下一次生成将使用它。`; });
+    const choose = document.createElement('button'); choose.type = 'button'; choose.textContent = template.id === selectedTemplateId ? '取消选用' : '选用';
+    choose.addEventListener('click', () => { selectedTemplateId = selectedTemplateId === template.id ? null : template.id; renderTemplateLibrary(); schedulePersist(); $('template-status').textContent = selectedTemplateId ? `已选用“${template.name}”，下一次生成将使用它。` : '已取消选用，下一次由 AI 决定视觉主题。'; });
     actions.append(choose);
     if (deck.length) {
       const apply = document.createElement('button'); apply.type = 'button'; apply.textContent = '套用当前作品';
@@ -410,7 +408,7 @@ function renderTemplateLibrary() {
           deck = applyTemplate(deck, template);
           selectedTemplateId = template.id;
           selectedElement = null;
-          $('style').value = template.theme;
+          currentTheme = template.theme;
           renderAll(); renderTemplateLibrary(); schedulePersist();
           $('template-status').textContent = `已将“${template.name}”套用到当前作品，文字内容已保留。`;
         } catch (error) { $('template-status').textContent = `套用失败：${error.message}`; }
@@ -433,7 +431,7 @@ function renderTemplateLibrary() {
         const [deleted] = customTemplates.splice(index, 1);
         try { saveTemplates(templateStorage, customTemplates); }
         catch (error) { customTemplates.splice(index, 0, deleted); $('template-status').textContent = `删除失败：${error.message}`; return; }
-        if (selectedTemplateId === template.id) selectedTemplateId = BUILTIN_TEMPLATES[0].id;
+        if (selectedTemplateId === template.id) selectedTemplateId = null;
         renderTemplateLibrary(); $('template-status').textContent = `已删除“${template.name}”。`;
       });
       actions.append(remove);
@@ -445,7 +443,6 @@ function addCustomTemplate(template) {
   customTemplates.push(template);
   try { saveTemplates(templateStorage, customTemplates); }
   catch (error) { customTemplates.pop(); throw new Error(`无法保存到本地模板库：${error.message}`); }
-  selectedTemplateId = template.id;
   renderTemplateLibrary();
   return template;
 }
@@ -471,7 +468,7 @@ $('template-file').addEventListener('change', async event => {
       ? await importPptxTemplate(file, window.JSZip, theme())
       : file.name.toLowerCase().endsWith('.json') ? importJsonTemplate(await file.text()) : (() => { throw new Error('只支持 JSON 或 PPTX 模板'); })();
     addCustomTemplate(template);
-    $('template-status').textContent = `已导入“${template.name}”，下一次生成可直接使用。`;
+    $('template-status').textContent = `已导入“${template.name}”，可在模板库中选用。`;
   } catch (error) { $('template-status').textContent = `导入失败：${error.message}`; }
 });
 function templateNameFromCommand(value) {
@@ -543,10 +540,10 @@ $('new-deck').addEventListener('click', async () => {
   if (await persistConversation() === false) { $('new-deck').disabled = false; return; }
   activeSessionId = crypto.randomUUID(); sessionTitle = '';
   deck = []; selected = 0; selectedElement = null; currentTopic = ''; chatTurns.length = 0;
+  selectedTemplateId = null; currentTheme = 'anna';
   sources.splice(0); calls = 0; tokens = 0; quota = 0;
   $('chat-history').replaceChildren(); appendChat(greeting, 'assistant');
   $('chat-input').value = ''; $('source-file').value = '';
-  $('usage').textContent = '本次会话：0 次请求';
   renderSources(); renderAll(); updateChatMode(); renderSessionList(); showHistory(false);
   $('status').textContent = '新对话已开始。输入主题即可生成演示文稿。';
   $('new-deck').disabled = false;
@@ -556,9 +553,6 @@ $('history-open').addEventListener('click', () => showHistory(true));
 $('history-back').addEventListener('click', () => showHistory(false));
 $('history-new').addEventListener('click', () => $('new-deck').click());
 $('history-query').addEventListener('input', renderSessionList);
-$('options-open').addEventListener('click', () => $('options-dialog').showModal());
-$('options-close').addEventListener('click', () => $('options-dialog').close());
-$('options-dialog').addEventListener('input', schedulePersist);
 $('chat-input').addEventListener('input', schedulePersist);
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -583,8 +577,8 @@ $('chat-form').addEventListener('submit', async event => {
   calls++;
   try {
     const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
-    const context = `当前共有${deck.length}页。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
-    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout)。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
+    const context = `当前视觉主题为${theme()}，共有${deck.length}页。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout)。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
     const response = await anna.llm.complete({ messages: [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], maxTokens: addingPages ? 1800 : 1200, thinking: false });
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
@@ -597,6 +591,7 @@ $('chat-form').addEventListener('submit', async event => {
     const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
     const result = applyEditPlan(deck, parsed);
     deck = result.slides;
+    if (result.theme) currentTheme = result.theme;
     if (result.focusSlide !== null) selected = result.focusSlide;
     selectedElement = null;
     renderAll();
@@ -604,7 +599,6 @@ $('chat-form').addEventListener('submit', async event => {
     chatTurns.push({ user: instruction, assistant: pending.textContent });
   } catch (error) { pending.textContent = `修改失败：${llmErrorMessage(error)}。原页面已保留，请手动重试。`; $('chat-input').value = instruction; }
   finally {
-    $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
     $('chat-send').disabled = false;
     $('new-deck').disabled = false;
     schedulePersist();
@@ -612,9 +606,8 @@ $('chat-form').addEventListener('submit', async event => {
 });
 
 async function generateDeck(topic) {
-  const audience = $('audience').value.trim();
   const sourceContext = buildSourceContext(sources);
-  if (!topic || topic.length > 400 || !audience) { $('status').textContent = '请输入生成要求和目标受众。'; $('options-dialog').showModal(); return; }
+  if (!topic || topic.length > 400) { $('status').textContent = '请输入生成要求。'; return; }
   appendChat(sources.length ? `${topic}\n📎 ${sources.length} 份资料` : topic, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在生成演示文稿…', 'assistant');
   $('chat-send').disabled = true;
@@ -624,7 +617,7 @@ async function generateDeck(topic) {
   try {
     const sourceInstruction = sourceContext.text ? `${sourceContext.text}\n` : '';
     const response = await anna.llm.complete({
-      messages: [{ role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”生成面向“${audience}”的演示文稿。语言：${$('language').value}。如果用户明确要求页数，严格按该页数；如果没有指定页数，根据主题和资料内容自行决定合适的页数，不使用固定默认值。只返回 JSON 对象，格式为 {"slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。每页不超过 5 个要点。layout 可用 cover、bullets、columns、comparison、process、summary；多页时第一页 cover，末页 summary；只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }],
+      messages: [{ role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }],
       maxTokens: 4000,
       thinking: false
     });
@@ -636,9 +629,12 @@ async function generateDeck(topic) {
     const raw = reply.content?.text;
     if (typeof raw !== 'string') throw new Error('AI 未返回文本');
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    deck = normalizeSlides(JSON.parse(json));
-    deck = applyTemplate(deck, selectedTemplate());
-    $('style').value = selectedTemplate().theme;
+    const generated = JSON.parse(json);
+    if (generated?.theme !== undefined && !Object.hasOwn(THEMES, generated.theme)) throw new Error('AI 返回了未知视觉主题');
+    deck = normalizeSlides(generated);
+    const template = selectedTemplate();
+    if (template) deck = applyTemplate(deck, template);
+    currentTheme = template?.theme || (generated.theme in THEMES ? generated.theme : 'anna');
     currentTopic = topic;
     chatTurns.length = 0;
     selected = 0;
@@ -649,7 +645,6 @@ async function generateDeck(topic) {
     pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
   } catch (error) { $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
   finally {
-    $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
     $('chat-send').disabled = false;
     $('new-deck').disabled = false;
     schedulePersist();

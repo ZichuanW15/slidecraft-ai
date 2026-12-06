@@ -10,7 +10,7 @@
   <header><div class="brand"><img src="./assets/slidecraft-logo.svg" alt="" width="42" height="42"><strong>SlideCraft <em>AI</em></strong></div><div class="header-actions"><button id="template-open" type="button">模板库</button><span id="connection">正在连接 Anna…</span></div></header>
   <main>
     <section id="chat-sidebar" class="controls chat-sidebar" aria-label="AI 演示助手">
-      <div class="chat-sidebar-heading"><button id="history-open" class="history-arrow" type="button" aria-label="退出聊天并查看历史">←</button><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div></div><div class="sidebar-buttons"><button id="options-open" type="button">生成选项</button><button id="new-deck" type="button">新建</button></div></div>
+      <div class="chat-sidebar-heading"><button id="history-open" class="history-arrow" type="button" aria-label="退出聊天并查看历史">←</button><div><div class="eyebrow">SLIDECRAFT ASSISTANT</div></div><div class="sidebar-buttons"><button id="new-deck" type="button">新建</button></div></div>
       <div id="history-view" class="history-view" hidden><div class="history-top"><button id="history-back" class="history-arrow" type="button" aria-label="返回聊天">←</button><strong>历史对话 <span id="history-count"></span></strong><button id="history-new" type="button">新建</button></div><label class="history-search"><span class="sr-only">搜索过往聊天标题</span><input id="history-query" type="search" placeholder="搜索过往聊天标题"></label><p id="history-error" role="status" hidden></p><nav id="session-list" aria-label="历史对话"></nav></div>
       <div id="chat-history" class="chat-history" aria-live="polite"><p class="chat-message assistant">告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。</p></div>
       <div class="chat-composer">
@@ -41,7 +41,6 @@
       </div>
     </section>
   </main>
-  <dialog id="options-dialog" aria-label="生成选项"><div class="template-heading"><div><div class="eyebrow">PRESENTATION OPTIONS</div><h2>生成选项</h2></div><button id="options-close" type="button" aria-label="关闭生成选项">×</button></div><p class="template-help">页数直接在对话中说明；未指定时由 AI 根据内容决定。视觉主题可随时切换。</p><div class="options-fields"><label>目标受众 <input id="audience" maxlength="80" value="普通听众"></label><label>语言 <select id="language"><option value="zh-CN">中文</option><option value="en">English</option></select></label><label>视觉主题 <select id="style"><option value="anna">暖光</option><option value="midnight">深海</option><option value="violet">暮紫</option></select></label></div><p id="usage" class="options-usage">本次会话：0 次请求</p></dialog>
   <p id="status" class="status-toast" role="status" hidden></p>
   <dialog id="template-dialog" aria-label="模板库">
     <div class="template-heading"><div><div class="eyebrow">TEMPLATE LIBRARY</div><h2>模板库</h2></div><button id="template-close" type="button" aria-label="关闭模板库">×</button></div>
