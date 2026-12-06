@@ -1,10 +1,12 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
-import { normalizeSlides, syncElements, slideColors, THEMES, createPresentation, FONT_FACES, DEFAULT_FONT } from './presentation.mjs';
+import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
 import { MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS } from './source-context.mjs';
 import { uploadSourceFile, completeWithSources } from './file-source.mjs';
-import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, captureTemplate, applyTemplate, importJsonTemplate, importPptxTemplate, isSaveTemplateCommand } from './templates.mjs';
+import { createDeckFile, importDeckFile } from './deck-file.mjs';
+import { createDeckLibrary, referencedDeckTemplate } from './deck-library.mjs';
+import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, applyTemplate, importJsonTemplate, isSaveTemplateCommand } from './templates.mjs';
 import { createSessionStore, migrateLegacyHistory } from './session-store.mjs';
 
 const $ = id => document.getElementById(id);
@@ -25,6 +27,8 @@ const sources = [];
 let templateStorage;
 try { templateStorage = window.localStorage; } catch { /* The library can still show built-in templates. */ }
 const customTemplates = loadTemplates(templateStorage);
+let deckLibrary;
+let savedDeckTemplates = [];
 let selectedTemplateId = null;
 let currentTheme = 'anna';
 let calls = 0;
@@ -259,9 +263,7 @@ $('export').addEventListener('click', async () => {
     if (typeof window.PptxGenJS !== 'function') throw new Error('PPTX 组件未加载');
     $('export').disabled = true;
     $('status').textContent = '正在生成 PPTX 文件…';
-    const pptx = createPresentation(window.PptxGenJS, deck, theme());
-    const archive = await pptx.write({ outputType: 'blob', compression: true });
-    const blob = new Blob([archive], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+    const blob = await createDeckFile(window.PptxGenJS, window.JSZip, deck, theme());
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -393,7 +395,7 @@ async function restoreConversation(session) {
   chatTurns.splice(0, chatTurns.length, ...structuredClone(session.chatTurns || []));
   currentTopic = session.currentTopic || '';
   selected = Math.min(session.selected || 0, Math.max(0, deck.length - 1)); selectedElement = null;
-  selectedTemplateId = allTemplates().some(template => template.id === session.selectedTemplateId) ? session.selectedTemplateId : null;
+  selectedTemplateId = [...allTemplates(), ...savedDeckTemplates].some(template => template.id === session.selectedTemplateId) ? session.selectedTemplateId : null;
   currentTheme = session.theme in THEMES ? session.theme : 'anna';
   calls = session.calls || 0; tokens = session.tokens || 0; quota = session.quota || 0;
   $('chat-history').replaceChildren();
@@ -405,13 +407,67 @@ async function restoreConversation(session) {
 }
 async function initializeHistory() {
   sessions = await sessionStore.all();
+  deckLibrary = createDeckLibrary(anna.storage);
+  savedDeckTemplates = await deckLibrary.list();
   renderSessionList();
 }
 function allTemplates() { return [...BUILTIN_TEMPLATES, ...customTemplates]; }
 function selectedTemplate() { return allTemplates().find(template => template.id === selectedTemplateId) || null; }
+function selectedDeckTemplate() { return savedDeckTemplates.find(template => template.id === selectedTemplateId) || null; }
+async function storePptxTemplate(name, blob, slideCount, templateTheme = theme(), editable = false, design = []) {
+  if (blob.size > 8_000_000) throw new Error('PPTX 超过 8 MB，无法存入模板库');
+  const id = crypto.randomUUID();
+  const filename = `${name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 50) || 'presentation'}.pptx`;
+  const uploaded = await uploadSourceFile(new File([blob], filename, { type: blob.type }), anna.upload);
+  const template = { id, name: name.trim().slice(0, 80), r2Key: uploaded.r2Key, mime: uploaded.mime, slideCount, theme: templateTheme, editable, design, createdAt: Date.now() };
+  await deckLibrary.put(template);
+  savedDeckTemplates = await deckLibrary.list();
+  renderTemplateLibrary();
+  return template;
+}
+async function saveDeckTemplate(name, file) {
+  if (!deck.length) throw new Error('请先生成演示文稿');
+  const blob = file || await createDeckFile(window.PptxGenJS, window.JSZip, deck, theme());
+  const design = deck.slice(0, 12).map(slide => ({ layout: slide.layout, backgroundColor: slide.backgroundColor, title: (({ x, y, w, h, fontSize, fontFace, color, bold }) => ({ x, y, w, h, fontSize, fontFace, color, bold }))(slide.elements.find(element => element.id === 'title') || {}), accentColors: slide.elements.filter(element => element.type === 'shape').map(element => element.fillColor).slice(0, 4) }));
+  return storePptxTemplate(name, blob, deck.length, theme(), true, design);
+}
 function renderTemplateLibrary() {
   const list = $('template-list');
   list.replaceChildren();
+  for (const template of savedDeckTemplates) {
+    const card = document.createElement('div'); card.className = `template-card ${template.id === selectedTemplateId ? 'active' : ''}`;
+    const sample = document.createElement('div'); sample.className = 'template-sample'; sample.dataset.theme = template.theme || 'anna';
+    for (const [index, slot] of [{ x: .1, y: .14, w: .75, h: .12 }, { x: .12, y: .43, w: .64, h: .08 }, { x: .12, y: .62, w: .55, h: .08 }].entries()) {
+      const bar = item('', index === 0 ? 'sample-slot title' : 'sample-slot');
+      Object.assign(bar.style, { left: `${slot.x * 100}%`, top: `${slot.y * 100}%`, width: `${slot.w * 100}%`, height: `${slot.h * 100}%` });
+      sample.append(bar);
+    }
+    const info = document.createElement('div'); info.className = 'template-info';
+    const name = document.createElement('strong'); name.textContent = template.name;
+    info.append(name, item(`${template.slideCount} 页完整 PPTX · 已存入 Anna 账号`, 'template-meta'));
+    const actions = document.createElement('div'); actions.className = 'template-card-actions';
+    const choose = document.createElement('button'); choose.type = 'button'; choose.textContent = template.id === selectedTemplateId ? '取消选用' : '作为风格参考';
+    choose.onclick = () => { selectedTemplateId = selectedTemplateId === template.id ? null : template.id; renderTemplateLibrary(); schedulePersist(); $('template-status').textContent = selectedTemplateId ? `已选择“${template.name}”；生成时会把这份 PPTX 发给 AI 参考风格。` : '已取消选用。'; };
+    const open = document.createElement('button'); open.type = 'button'; open.textContent = '打开编辑';
+    open.onclick = async () => {
+      try {
+        const signed = await anna.upload.confirm({ r2_key: template.r2Key });
+        const response = await fetch(signed.download_url);
+        if (!response.ok) throw new Error('无法下载已保存的 PPTX');
+        const imported = await importDeckFile(await response.blob(), window.JSZip);
+        if (await persistConversation() === false) throw new Error('当前对话尚未保存');
+        deck = imported.slides; currentTheme = imported.theme; currentTopic = template.name; selected = 0; selectedElement = null;
+        renderAll(); updateChatMode(); schedulePersist(); $('template-dialog').close();
+      } catch (error) { $('template-status').textContent = `打开失败：${error.message}`; }
+    };
+    const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除记录';
+    remove.onclick = async () => {
+      if (!window.confirm(`删除模板记录“${template.name}”？`)) return;
+      try { await deckLibrary.remove(template.id); savedDeckTemplates = await deckLibrary.list(); if (selectedTemplateId === template.id) selectedTemplateId = null; renderTemplateLibrary(); }
+      catch (error) { $('template-status').textContent = `删除失败：${error.message}`; }
+    };
+    actions.append(choose); if (template.editable) actions.append(open); actions.append(remove); card.append(sample, info, actions); list.append(card);
+  }
   for (const template of allTemplates()) {
     const card = document.createElement('div');
     card.className = `template-card ${template.id === selectedTemplateId ? 'active' : ''}`;
@@ -478,17 +534,14 @@ function addCustomTemplate(template) {
   renderTemplateLibrary();
   return template;
 }
-function saveCurrentTemplate(name) {
-  return addCustomTemplate(captureTemplate(deck, name, theme()));
-}
 $('template-open').addEventListener('click', () => { renderTemplateLibrary(); $('template-dialog').showModal(); });
 $('template-close').addEventListener('click', () => $('template-dialog').close());
-$('template-save').addEventListener('click', () => {
+$('template-save').addEventListener('click', async () => {
   try {
-    const name = $('template-name').value.trim() || `${currentTopic.slice(0, 24) || '我的演示'}版式`;
-    const template = saveCurrentTemplate(name);
+    const name = $('template-name').value.trim() || `${currentTopic.slice(0, 24) || '我的演示'}`;
+    const template = await saveDeckTemplate(name);
     $('template-name').value = '';
-    $('template-status').textContent = `已保存“${template.name}”到本地模板库。`;
+    $('template-status').textContent = `已保存完整 PPTX“${template.name}”到 Anna 账号模板库。`;
   } catch (error) { $('template-status').textContent = `保存失败：${error.message}`; }
 });
 $('template-file').addEventListener('change', async event => {
@@ -496,15 +549,20 @@ $('template-file').addEventListener('change', async event => {
   if (!file) return;
   $('template-status').textContent = `正在导入 ${file.name}…`;
   try {
-    const template = file.name.toLowerCase().endsWith('.pptx')
-      ? await importPptxTemplate(file, window.JSZip, theme())
-      : file.name.toLowerCase().endsWith('.json') ? importJsonTemplate(await file.text()) : (() => { throw new Error('只支持 JSON 或 PPTX 模板'); })();
-    addCustomTemplate(template);
-    $('template-status').textContent = `已导入“${template.name}”，可在模板库中选用。`;
+    if (file.name.toLowerCase().endsWith('.pptx')) {
+      const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+      const count = Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/.test(path)).length;
+      if (!count) throw new Error('PPTX 没有页面');
+      const template = await storePptxTemplate(file.name.replace(/\.pptx$/i, ''), file, count);
+      $('template-status').textContent = `已保存完整 PPTX“${template.name}”；可作为下一次生成的风格参考。`;
+    } else if (file.name.toLowerCase().endsWith('.json')) {
+      const template = addCustomTemplate(importJsonTemplate(await file.text()));
+      $('template-status').textContent = `已导入版式“${template.name}”。`;
+    } else throw new Error('只支持 JSON 或 PPTX 模板');
   } catch (error) { $('template-status').textContent = `导入失败：${error.message}`; }
 });
 function templateNameFromCommand(value) {
-  return value.match(/(?:叫做|命名为|名字是)\s*([^，。,.！!]{1,40})/)?.[1]?.trim() || `${currentTopic.slice(0, 24) || '我的演示'}版式`;
+  return value.match(/(?:叫做|命名为|名字是)\s*([^，。,.！!]{1,40})/)?.[1]?.trim() || `${currentTopic.slice(0, 24) || '我的演示'}`;
 }
 function updateChatMode() {
   $('chat-send').textContent = deck.length ? '发送修改指令' : '生成演示文稿';
@@ -609,13 +667,14 @@ $('chat-form').addEventListener('submit', async event => {
   if (isSaveTemplateCommand(instruction)) {
     appendChat(instruction, 'user'); $('chat-input').value = '';
     try {
-      const template = saveCurrentTemplate(templateNameFromCommand(instruction));
-      appendChat(`已将当前作品的版式保存为“${template.name}”。打开模板库即可再次选用。此操作没有调用 AI。`, 'assistant');
+      const template = await saveDeckTemplate(templateNameFromCommand(instruction));
+      appendChat(`已将完整 PPTX 保存为“${template.name}”。下次可以说“以${template.name}为模板”让 AI 参考它的风格。此操作没有调用 AI。`, 'assistant');
     } catch (error) { appendChat(`保存模板失败：${error.message}`, 'assistant'); }
     schedulePersist();
     return;
   }
   if (sources.some(source => !source.r2Key && !source.text?.trim())) { $('status').textContent = '旧版资料文字为空，请修改或移除后再发送。'; return; }
+  if (deck.length && referencedDeckTemplate(instruction, savedDeckTemplates) && /(?:以|按照|基于).*(?:模板|风格)/.test(instruction)) { await generateDeck(instruction); return; }
   if (!deck.length) { await generateDeck(instruction); return; }
   const sourceContext = buildSourceContext(sources);
   appendChat(sources.length ? `${instruction}\n📎 ${sources.length} 份资料` : instruction, 'user'); $('chat-input').value = '';
@@ -639,8 +698,11 @@ $('chat-form').addEventListener('submit', async event => {
     if (typeof raw !== 'string') throw new Error('AI 未返回修改方案');
     const parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
     const result = applyEditPlan(deck, parsed, undefined, sources);
-    deck = result.slides;
-    if (result.theme) currentTheme = result.theme;
+    const nextTheme = result.theme || theme();
+    const file = await createDeckFile(window.PptxGenJS, window.JSZip, result.slides, nextTheme);
+    const imported = await importDeckFile(file, window.JSZip);
+    deck = imported.slides;
+    currentTheme = imported.theme;
     if (result.focusSlide !== null) selected = result.focusSlide;
     selectedElement = null;
     renderAll();
@@ -657,6 +719,7 @@ $('chat-form').addEventListener('submit', async event => {
 async function generateDeck(topic) {
   const sourceContext = buildSourceContext(sources);
   if (!topic || topic.length > 400) { $('status').textContent = '请输入生成要求。'; return; }
+  const previous = { deck, selected, selectedElement, currentTheme, currentTopic };
   appendChat(sources.length ? `${topic}\n📎 ${sources.length} 份资料` : topic, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在生成演示文稿…', 'assistant');
   $('chat-send').disabled = true;
@@ -664,9 +727,14 @@ async function generateDeck(topic) {
   $('status').textContent = '正在生成，请稍候…';
   calls++;
   try {
-    const sourceInstruction = sourceContext.text ? `${sourceContext.text}\n` : '';
-    const response = await completeWithSources(anna, sources, [
-      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
+    const namedTemplate = referencedDeckTemplate(topic, savedDeckTemplates);
+    const referenceTemplate = namedTemplate || selectedDeckTemplate();
+    if (namedTemplate) selectedTemplateId = namedTemplate.id;
+    const requestSources = referenceTemplate ? [...sources, { name: `${referenceTemplate.name}.pptx`, mime: referenceTemplate.mime, r2Key: referenceTemplate.r2Key }] : sources;
+    const designInstruction = `请设计完整的幻灯片视觉，而不只是列大纲。每页可额外返回 backgroundColor（#RRGGBB）、titleStyle、bulletStyles、shapes、texts。titleStyle 和 bulletStyles 的每项可含 x,y,w,h,fontSize,fontFace,color,bold；shapes 每项为 {shape:"rect|roundRect|ellipse",color:"#RRGGBB",x,y,w,h}；texts 每项为 {text,x,y,w,h,fontSize?,fontFace?,color?,bold?}。坐标和尺寸均是0到1的页面比例且不能越界。可用字体为 Microsoft YaHei、Arial、SimSun、KaiTi。若给了参考 PPTX，尽量沿用其具体配色、文字层级和构图。${referenceTemplate?.design?.length ? `参考演示的结构化设计提示：${JSON.stringify(referenceTemplate.design)}。` : ''}`;
+    const sourceInstruction = `${sourceContext.text ? `${sourceContext.text}\n` : ''}${designInstruction}\n`;
+    const response = await completeWithSources(anna, requestSources, [
+      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。${referenceTemplate ? `附件中的“${referenceTemplate.name}.pptx”是风格模板：参考其配色、字体层级、留白和版式，但不要照抄旧文字内容。` : ''}由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
     ], 4000);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
@@ -678,10 +746,15 @@ async function generateDeck(topic) {
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     const generated = JSON.parse(json);
     if (generated?.theme !== undefined && !Object.hasOwn(THEMES, generated.theme)) throw new Error('AI 返回了未知视觉主题');
-    deck = normalizeSlides(generated, sources);
     const template = selectedTemplate();
-    if (template) deck = applyTemplate(deck, template);
-    currentTheme = template?.theme || (generated.theme in THEMES ? generated.theme : 'anna');
+    let composed = normalizeSlides(generated, sources);
+    if (template) composed = applyTemplate(composed, template);
+    const composedTheme = template?.theme || (generated.theme in THEMES ? generated.theme : 'anna');
+    $('status').textContent = 'AI 已完成设计，正在生成 PPTX 并导入编辑器…';
+    const pptxFile = await createDeckFile(window.PptxGenJS, window.JSZip, composed, composedTheme);
+    const imported = await importDeckFile(pptxFile, window.JSZip);
+    deck = imported.slides;
+    currentTheme = imported.theme;
     currentTopic = topic;
     chatTurns.length = 0;
     selected = 0;
@@ -690,7 +763,9 @@ async function generateDeck(topic) {
     updateChatMode();
     $('status').textContent = `已生成 ${deck.length} 页。可以编辑、切换主题并导出。`;
     pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
-  } catch (error) { deck = []; selected = 0; selectedElement = null; renderAll(); updateChatMode(); $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
+    try { await saveDeckTemplate(topic.slice(0, 60), pptxFile); }
+    catch (error) { $('status').textContent = `演示文稿已生成，但模板库保存失败：${error.message}`; }
+  } catch (error) { ({ deck, selected, selectedElement, currentTheme, currentTopic } = previous); renderAll(); updateChatMode(); $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
   finally {
     $('chat-send').disabled = false;
     $('new-deck').disabled = false;

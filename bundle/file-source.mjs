@@ -44,7 +44,7 @@ export async function completeWithSources(anna, sources, messages, maxTokens) {
   const conversation = await anna.conversation.create({ name: 'SlideCraft 文件分析', zen: true });
   try {
     const prompt = messages.map(message => message.content.text).join('\n\n');
-    const stream = anna.conversation.send({ conversation_uuid: conversation.uuid, message: prompt, attachments });
+    const stream = anna.conversation.send({ conversation_uuid: conversation.uuid, message: prompt, attachments, thinking: false });
     let text = '';
     let usage;
     const ready = await stream.ready;

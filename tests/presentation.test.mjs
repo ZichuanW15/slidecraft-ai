@@ -60,6 +60,17 @@ test('uploaded image is rendered into generated PPTX as background and movable p
   assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [], images: [{ sourceIndex: 1 }] }] }, source), /不存在的图片资料/);
 });
 
+test('AI design details survive PPTX export as editable elements', async () => {
+  const slides = normalizeSlides({ slides: [{ title: 'Styled', bullets: ['One'], backgroundColor: '#123456', titleStyle: { x: .1, y: .1, w: .8, h: .14, fontSize: 40, color: '#FFFFFF' }, bulletStyles: [{ x: .2, y: .4, w: .5, h: .12, color: '#FFFFFF' }], shapes: [{ shape: 'ellipse', color: '#FF0000', x: .7, y: .5, w: .1, h: .1 }], texts: [{ text: 'Note', x: .2, y: .7, w: .2, h: .1, fontSize: 18 }] }] });
+  const zip = await JSZip.loadAsync(await createPresentation(PptxGenJS, slides).write({ outputType: 'nodebuffer' }));
+  const xml = await zip.file('ppt/slides/slide1.xml').async('string');
+  assert.match(xml, /123456/);
+  assert.match(xml, /FF0000/);
+  assert.match(xml, /Note/);
+  assert.match(xml, /sz="4000"/);
+  assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [], texts: [{ text: 'Off slide', x: .9, y: .9, w: .3, h: .2 }] }] }), /超出页面/);
+});
+
 test('text style, bullet card and shapes are written as editable PPTX objects', async () => {
   const slides = normalizeSlides({ slides: [{ title: 'Styled', bullets: ['Highlighted point'] }, { title: 'End', bullets: [] }] }, 2);
   slides.forEach(slide => syncElements(slide, true));

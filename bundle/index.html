@@ -44,10 +44,10 @@
   <p id="status" class="status-toast" role="status" hidden></p>
   <dialog id="template-dialog" aria-label="模板库">
     <div class="template-heading"><div><div class="eyebrow">TEMPLATE LIBRARY</div><h2>模板库</h2></div><button id="template-close" type="button" aria-label="关闭模板库">×</button></div>
-    <p class="template-help">选择模板用于下一次生成；也可将模板套用到当前作品。保存的模板保留版式、颜色与图形，不保存正文。</p>
+    <p class="template-help">生成的完整 PPTX 会记录在 Anna 账号模板库。选择后，下一次生成会将该文件发给 AI 参考风格；旧版 JSON 版式仍可选用。</p>
     <div id="template-list" class="template-list"></div>
-    <div class="template-actions"><label>模板名称 <input id="template-name" maxlength="80" placeholder="例如：我的项目汇报模板"></label><button id="template-save" type="button" disabled>保存当前版式</button><label class="template-import" for="template-file">＋ 导入模板 JSON / PPTX</label><input id="template-file" type="file" accept=".json,.pptx" hidden></div>
-    <p id="template-status" role="status">可导入 SlideCraft 模板 JSON；外部 PPTX 目前仅识别文字框的位置和字号。</p>
+    <div class="template-actions"><label>模板名称 <input id="template-name" maxlength="80" placeholder="例如：我的项目汇报模板"></label><button id="template-save" type="button" disabled>保存完整 PPTX</button><label class="template-import" for="template-file">＋ 导入模板 JSON / PPTX</label><input id="template-file" type="file" accept=".json,.pptx" hidden></div>
+    <p id="template-status" role="status">外部 PPTX 可作为 AI 的风格参考；SlideCraft 生成的 PPTX 还可重新打开编辑。</p>
   </dialog>
   <script src="./vendor/pptxgen.bundle.js"></script>
   <script src="./vendor/jszip.min.js"></script>

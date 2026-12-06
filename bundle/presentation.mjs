@@ -31,6 +31,19 @@ export function addSourceImage(slide, sources, spec, idFactory = () => crypto.ra
   slide.elements.push({ id: idFactory(), type: 'image', ...image, ...position, role: 'custom' });
 }
 
+function applyGeneratedStyle(element, style) {
+  if (!style || typeof style !== 'object' || Array.isArray(style)) throw new Error('AI 文字样式无效');
+  for (const key of ['x', 'y', 'w', 'h']) if (key in style) {
+    if (typeof style[key] !== 'number' || !Number.isFinite(style[key])) throw new Error('AI 文字位置无效');
+    element[key] = style[key];
+  }
+  if (element.x < 0 || element.y < 0 || element.w <= 0 || element.h <= 0 || element.x + element.w > 1 || element.y + element.h > 1) throw new Error('AI 文字位置超出页面');
+  if ('fontSize' in style) { if (!Number.isInteger(style.fontSize) || style.fontSize < 10 || style.fontSize > 60) throw new Error('AI 字号无效'); element.fontSize = style.fontSize; }
+  if ('fontFace' in style) { if (!FONT_FACES.includes(style.fontFace)) throw new Error('AI 字体无效'); element.fontFace = style.fontFace; }
+  if ('color' in style) element.color = normalizeStyleColor(style.color, 'AI 字色');
+  if ('bold' in style) { if (typeof style.bold !== 'boolean') throw new Error('AI 加粗参数无效'); element.bold = style.bold; }
+}
+
 export function slideColors(slide, themeKey = 'anna') {
   const theme = THEMES[themeKey] || THEMES.anna;
   if (slide?.backgroundImage?.data) return { bg: theme.bg, ink: 'FFFFFF', muted: 'FFFFFF', custom: true };
@@ -49,6 +62,30 @@ export function normalizeSlides(value, sources = []) {
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];
     const normalized = { title: slide.title.trim(), bullets: slide.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
     syncElements(normalized, true);
+    if (slide.backgroundColor !== undefined) normalized.backgroundColor = normalizeBackgroundColor(slide.backgroundColor);
+    if (slide.titleStyle !== undefined) applyGeneratedStyle(normalized.elements[0], slide.titleStyle);
+    if (slide.bulletStyles !== undefined) {
+      if (!Array.isArray(slide.bulletStyles) || slide.bulletStyles.length > normalized.bullets.length) throw new Error(`第 ${index + 1} 页要点样式无效`);
+      slide.bulletStyles.forEach((style, n) => applyGeneratedStyle(normalized.elements[n + 1], style));
+    }
+    if (slide.shapes !== undefined) {
+      if (!Array.isArray(slide.shapes) || slide.shapes.length > 20) throw new Error(`第 ${index + 1} 页图形数量无效`);
+      slide.shapes.forEach(shape => {
+        if (!SHAPE_TYPES.includes(shape?.shape)) throw new Error('AI 图形类型无效');
+        const element = { id: crypto.randomUUID(), type: 'shape', shape: shape.shape, fillColor: normalizeStyleColor(shape.color, '图形填充色'), x: shape.x, y: shape.y, w: shape.w, h: shape.h, role: 'custom' };
+        if ([element.x, element.y, element.w, element.h].some(value => typeof value !== 'number' || !Number.isFinite(value)) || element.x < 0 || element.y < 0 || element.w <= 0 || element.h <= 0 || element.x + element.w > 1 || element.y + element.h > 1) throw new Error('AI 图形位置无效');
+        normalized.elements.push(element);
+      });
+    }
+    if (slide.texts !== undefined) {
+      if (!Array.isArray(slide.texts) || slide.texts.length > 10) throw new Error(`第 ${index + 1} 页文字框数量无效`);
+      slide.texts.forEach(spec => {
+        if (typeof spec?.text !== 'string' || !spec.text.trim() || spec.text.length > 500) throw new Error('AI 文字框内容无效');
+        const element = { id: crypto.randomUUID(), type: 'text', text: spec.text, x: .25, y: .5, w: .5, h: .12, fontSize: 20, role: 'custom' };
+        applyGeneratedStyle(element, spec);
+        normalized.elements.push(element);
+      });
+    }
     if (slide.backgroundImageSource !== undefined) normalized.backgroundImage = imageFromSource(sources, slide.backgroundImageSource);
     if (slide.images !== undefined) {
       if (!Array.isArray(slide.images) || slide.images.length > 8) throw new Error(`第 ${index + 1} 页图片格式无效`);
