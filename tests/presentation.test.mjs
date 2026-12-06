@@ -22,6 +22,17 @@ test('accepts a one-page deck and more than twelve pages', async () => {
   assert.equal(normalizeSlides({ slides: Array.from({ length: 13 }, (_, n) => ({ title: `Page ${n + 1}`, bullets: [] })) }).length, 13);
 });
 
+test('image-first AI pages without bullets remain editable', () => {
+  const slides = normalizeSlides({ slides: [
+    { title: 'Illustrated cover', imagePrompt: 'A bright workspace', images: [{ prompt: 'A bright workspace' }] },
+    { heading: 'Key ideas', points: [{ text: 'First insight' }, { text: 'Second insight' }] }
+  ] });
+  assert.deepEqual(slides[0].bullets, []);
+  assert.equal(slides[0].elements.find(element => element.role === 'title').text, 'Illustrated cover');
+  assert.deepEqual(slides[1].bullets, ['First insight', 'Second insight']);
+  assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [{ missing: true }] }] }), /要点格式无效/);
+});
+
 test('free-positioned text and image are included in editable PPTX', async () => {
   const slides = normalizeSlides({ slides: [{ title: 'First', bullets: ['Move me'] }, { title: 'Last', bullets: [] }] }, 2);
   slides.forEach(slide => syncElements(slide, true));

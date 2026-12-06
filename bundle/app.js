@@ -718,34 +718,36 @@ $('history-back').addEventListener('click', () => showHistory(false));
 $('history-new').addEventListener('click', () => $('new-deck').click());
 $('history-query').addEventListener('input', renderSessionList);
 $('chat-input').addEventListener('input', schedulePersist);
+async function createGeneratedImageSource(prompt) {
+  if (!anna?.image?.generate) throw new Error('当前 Anna SDK 不支持图片生成');
+  calls++;
+  const response = await anna.image.generate({ prompt, n: 1 });
+  if (response?.ok === false) throw new Error(response.error?.message || 'Anna 图片生成失败');
+  const result = response?.result ?? response;
+  quota += result.usage?.quotaConsumed || result._meta?.quotaConsumed || 0;
+  const image = result.images?.[0];
+  if (!image?.url) throw new Error('Anna 没有返回图片链接');
+  const downloaded = await fetch(image.url);
+  if (!downloaded.ok) throw new Error('无法下载生成的图片');
+  let blob = await downloaded.blob();
+  if (!['image/png', 'image/jpeg'].includes(blob.type)) {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close();
+    blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('无法转换生成的图片格式');
+  }
+  const extension = blob.type === 'image/png' ? 'png' : 'jpg';
+  return uploadSourceFile(new File([blob], `generated-${Date.now()}.${extension}`, { type: blob.type }), anna.upload, undefined, 8_000_000);
+}
 async function generateSlideImage(instruction, intent) {
   appendChat(instruction, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在生成图片并安排图文位置…', 'assistant');
   $('chat-send').disabled = true; $('new-deck').disabled = true;
-  calls++;
   try {
-    if (!anna?.image?.generate) throw new Error('当前 Anna SDK 不支持图片生成');
     const slide = deck[intent.slide];
     const prompt = `${instruction}。用于演示文稿第 ${intent.slide + 1} 页。页面主题：${slide.title}。要点：${slide.bullets.join('；')}。生成一张适合演示文稿的清晰横向配图；不要在图中绘制文字。`;
-    const response = await anna.image.generate({ prompt, n: 1 });
-    if (response?.ok === false) throw new Error(response.error?.message || 'Anna 图片生成失败');
-    const result = response?.result ?? response;
-    quota += result.usage?.quotaConsumed || result._meta?.quotaConsumed || 0;
-    const image = result.images?.[0];
-    if (!image?.url) throw new Error('Anna 没有返回图片链接');
-    const downloaded = await fetch(image.url);
-    if (!downloaded.ok) throw new Error('无法下载生成的图片');
-    let blob = await downloaded.blob();
-    if (!['image/png', 'image/jpeg'].includes(blob.type)) {
-      const bitmap = await createImageBitmap(blob);
-      const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
-      canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close();
-      blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('无法转换生成的图片格式');
-    }
-    const extension = blob.type === 'image/png' ? 'png' : blob.type === 'image/jpeg' ? 'jpg' : null;
-    if (!extension) throw new Error('图片格式需为 PNG 或 JPEG');
-    const source = await uploadSourceFile(new File([blob], `generated-${Date.now()}.${extension}`, { type: blob.type }), anna.upload, undefined, 8_000_000);
+    const source = await createGeneratedImageSource(prompt);
     const next = deck.map((page, index) => index === intent.slide ? { ...page, elements: page.elements.map(element => ({ ...element })) } : page);
     addSourceImage(next[intent.slide], [source], { sourceIndex: 0 });
     const file = await createDeckFile(window.PptxGenJS, window.JSZip, next, theme());
@@ -820,6 +822,8 @@ $('chat-form').addEventListener('submit', async event => {
 
 async function generateDeck(topic, regenerate = false) {
   const sourceContext = buildSourceContext(sources);
+  const wantsImage = !/(?:不要|不需要|无需|无)图片/.test(topic) && /(?:带|有|加|用|含|要).{0,6}(?:图片|图像)|配图|插画|图文/.test(topic);
+  const availableImages = sources.map((source, index) => source.mime?.startsWith('image/') ? index : -1).filter(index => index >= 0);
   if (!topic || topic.length > 400) { $('status').textContent = '请输入生成要求。'; return; }
   const previous = { deck, selected, selectedElement, currentTheme, currentTopic };
   const reuseTopic = regenerate && !/(?:关于|主题|题目)/.test(topic);
@@ -838,7 +842,7 @@ async function generateDeck(topic, regenerate = false) {
     const designInstruction = `请设计完整的幻灯片视觉，而不只是列大纲。每页必须有具体、有意义的 title，不能写“无标题”“标题”等占位词。文字框之间不能重叠，正文与标题要留出空间。每页可额外返回 backgroundColor（#RRGGBB）、titleStyle、bulletStyles、shapes、texts。titleStyle 和 bulletStyles 的每项可含 x,y,w,h,fontSize,fontFace,color,bold；shapes 每项为 {shape:"rect|roundRect|ellipse",color:"#RRGGBB",x,y,w,h}；texts 每项为 {text,x,y,w,h,fontSize?,fontFace?,color?,bold?}。坐标和尺寸均是0到1的页面比例且不能越界。可用字体为 Microsoft YaHei、Arial、SimSun、KaiTi。若给了参考 PPTX，尽量沿用其具体配色、文字层级和构图。${referenceTemplate?.design?.length ? `参考演示的结构化设计提示：${JSON.stringify(referenceTemplate.design)}。` : ''}`;
     const sourceInstruction = `${sourceContext.text ? `${sourceContext.text}\n` : ''}${previousContext}${designInstruction}\n`;
     const response = await completeWithSources(anna, requestSources, [
-      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。${referenceTemplate ? `附件中的“${referenceTemplate.name}.pptx”是风格模板：参考其配色、字体层级、留白和版式，但不要照抄旧文字内容。` : ''}由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary、freeform。需要自由构图时用 freeform，并用 titleStyle、bulletStyles、texts 和 shapes 指定元素位置。图片与正文必须占不同区域，不得重叠。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
+      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。${referenceTemplate ? `附件中的“${referenceTemplate.name}.pptx”是风格模板：参考其配色、字体层级、留白和版式，但不要照抄旧文字内容。` : ''}由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。只有引用已上传图片时才填写 backgroundImageSource 或 images 中的 sourceIndex；没有上传图片时绝不能捏造 sourceIndex。${wantsImage ? '用户需要图片。请为一页提供 imagePrompt，描述要生成的配图；应用会据此生成一张图片并放进页面。' : ''}每页必须有具体 title；正文要点放在 bullets 字符串数组中，没有要点时写 []。图片位置和尺寸使用0到1的画布比例。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","imagePrompt":"可选的配图描述"}]}。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary、freeform。需要自由构图时用 freeform，并用 titleStyle、bulletStyles、texts 和 shapes 指定元素位置。图片与正文必须占不同区域，不得重叠。每页不超过 5 个要点；不要虚构统计数字、研究结论或引用。` } }
     ], 4000);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
@@ -851,8 +855,22 @@ async function generateDeck(topic, regenerate = false) {
     const generated = JSON.parse(json);
     if (generated?.theme !== undefined && !Object.hasOwn(THEMES, generated.theme)) throw new Error('AI 返回了未知视觉主题');
     const template = selectedTemplate();
-    let composed = normalizeSlides(generated, sources);
+    const cleanGenerated = wantsImage && !availableImages.length
+      ? { ...generated, slides: generated.slides?.map(slide => ({ ...slide, backgroundImageSource: undefined, images: Array.isArray(slide?.images) ? slide.images.filter(image => image?.sourceIndex === undefined) : slide?.images })) }
+      : generated;
+    let composed = normalizeSlides(cleanGenerated, sources);
     if (template) composed = applyTemplate(composed, template);
+    let imageWarning = '';
+    if (wantsImage && !composed.some(slide => slide.elements.some(element => element.type === 'image') || slide.backgroundImage)) {
+      const promptedIndex = generated.slides.findIndex(slide => typeof slide?.imagePrompt === 'string' && slide.imagePrompt.trim());
+      const imageSlide = promptedIndex >= 0 ? promptedIndex : Math.min(1, composed.length - 1);
+      try {
+        const source = availableImages.length
+          ? sources[availableImages[0]]
+          : await createGeneratedImageSource(`${generated.slides[imageSlide]?.imagePrompt || `为“${topic}”制作演示配图`}。页面标题：${composed[imageSlide].title}。不要在图中绘制文字。`);
+        addSourceImage(composed[imageSlide], [source], { sourceIndex: 0 });
+      } catch (error) { imageWarning = `；配图生成失败：${llmErrorMessage(error)}。可在聊天中单独重试`; }
+    }
     const composedTheme = template?.theme || (generated.theme in THEMES ? generated.theme : 'anna');
     $('status').textContent = 'AI 已完成设计，正在生成 PPTX 并导入编辑器…';
     const pptxFile = await createDeckFile(window.PptxGenJS, window.JSZip, composed, composedTheme);
@@ -865,8 +883,8 @@ async function generateDeck(topic, regenerate = false) {
     selectedElement = null;
     renderAll();
     updateChatMode();
-    $('status').textContent = `已生成 ${deck.length} 页。可以编辑、切换主题并导出。`;
-    pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
+    $('status').textContent = `已生成 ${deck.length} 页${imageWarning}。可以编辑、切换主题并导出。`;
+    pending.textContent = `已生成 ${deck.length} 页${imageWarning}。继续告诉我想修改什么。`;
     try { await saveDeckTemplate(currentTopic.slice(0, 60), pptxFile); }
     catch (error) { $('status').textContent = `演示文稿已生成，但模板库保存失败：${error.message}`; }
   } catch (error) { ({ deck, selected, selectedElement, currentTheme, currentTopic } = previous); renderAll(); updateChatMode(); $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }

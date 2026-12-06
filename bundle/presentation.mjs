@@ -111,13 +111,21 @@ export function slideColors(slide, themeKey = 'anna') {
 export function normalizeSlides(value, sources = []) {
   if (!value || !Array.isArray(value.slides) || !value.slides.length) throw new Error('AI 未返回幻灯片页面');
   return value.slides.map((slide, index) => {
-    if (!slide || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 160 || !Array.isArray(slide.bullets) || slide.bullets.length > 8 || slide.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error(`第 ${index + 1} 页格式无效`);
-    const originalTitle = slide.title.trim();
-    const fallbackText = [...slide.bullets, ...(Array.isArray(slide.texts) ? slide.texts.map(spec => spec?.text) : [])].find(text => typeof text === 'string' && text.trim() && !isPlaceholderTitle(text) && text.trim().length <= 80)?.trim();
+    const rawTitle = slide?.title ?? slide?.heading;
+    const suppliedBullets = slide?.bullets ?? slide?.points ?? slide?.content ?? [];
+    const rawBullets = typeof suppliedBullets === 'string'
+      ? suppliedBullets.split(/\r?\n/).map(line => line.replace(/^\s*[-•\d.、]+\s*/, '')).filter(Boolean)
+      : Array.isArray(suppliedBullets)
+        ? suppliedBullets.map(point => typeof point === 'string' ? point : point?.text)
+        : null;
+    if (typeof rawTitle !== 'string' || !rawTitle.trim() || rawTitle.length > 160) throw new Error(`第 ${index + 1} 页缺少有效标题`);
+    if (!rawBullets || rawBullets.length > 8 || rawBullets.some(point => typeof point !== 'string' || point.length > 240)) throw new Error(`第 ${index + 1} 页要点格式无效`);
+    const originalTitle = rawTitle.trim();
+    const fallbackText = [...rawBullets, ...(Array.isArray(slide.texts) ? slide.texts.map(spec => spec?.text) : [])].find(text => typeof text === 'string' && text.trim() && !isPlaceholderTitle(text) && text.trim().length <= 80)?.trim();
     if (isPlaceholderTitle(originalTitle) && !fallbackText) throw new Error(`第 ${index + 1} 页只有占位标题，请明确主题后重试`);
     const title = isPlaceholderTitle(originalTitle) ? fallbackText : originalTitle;
-    const movedTitleIndex = isPlaceholderTitle(originalTitle) ? slide.bullets.findIndex(text => text.trim() === title) : -1;
-    const bullets = slide.bullets.map(x => x.trim()).filter((text, bulletIndex) => text && bulletIndex !== movedTitleIndex);
+    const movedTitleIndex = isPlaceholderTitle(originalTitle) ? rawBullets.findIndex(text => text.trim() === title) : -1;
+    const bullets = rawBullets.map(x => x.trim()).filter((text, bulletIndex) => text && bulletIndex !== movedTitleIndex);
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];
     const normalized = { title, bullets, layout: LAYOUTS.includes(slide.layout) ? slide.layout : fallback };
     syncElements(normalized, true);
@@ -156,7 +164,7 @@ export function normalizeSlides(value, sources = []) {
     if (slide.backgroundImageSource !== undefined) normalized.backgroundImage = imageFromSource(sources, slide.backgroundImageSource);
     if (slide.images !== undefined) {
       if (!Array.isArray(slide.images) || slide.images.length > 8) throw new Error(`第 ${index + 1} 页图片格式无效`);
-      slide.images.forEach(image => addSourceImage(normalized, sources, image));
+      slide.images.filter(image => image?.sourceIndex !== undefined).forEach(image => addSourceImage(normalized, sources, image));
     }
     reflowOverlappingText(normalized);
     return normalized;
