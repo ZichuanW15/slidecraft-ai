@@ -27,6 +27,17 @@ test('free-positioned text and image are included in editable PPTX', async () =>
   assert.ok(Object.keys(zip.files).some(x => x.startsWith('ppt/media/')));
 });
 
+test('custom background is exported on the requested slide', async () => {
+  const slides = normalizeSlides({ slides: [{ title: 'Red cover', bullets: [] }, { title: 'Normal', bullets: [] }] }, 2);
+  slides.forEach(slide => syncElements(slide, true));
+  slides[0].backgroundColor = 'C62828';
+  const zip = await JSZip.loadAsync(await createPresentation(PptxGenJS, slides).write({ outputType: 'nodebuffer' }));
+  const first = await zip.files['ppt/slides/slide1.xml'].async('string');
+  const second = await zip.files['ppt/slides/slide2.xml'].async('string');
+  assert.match(first, /C62828/);
+  assert.doesNotMatch(second, /C62828/);
+});
+
 test('changing layout preserves user-added elements', () => {
   const [slide] = normalizeSlides({ slides: [{ title: 'One', bullets: ['A'] }, { title: 'Two', bullets: [] }] }, 2);
   syncElements(slide, true);

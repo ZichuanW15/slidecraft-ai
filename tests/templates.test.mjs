@@ -16,15 +16,18 @@ function deck() {
 test('saves positions and theme without saving presentation text', () => {
   const original = deck();
   original[0].elements[0].x = 0.12;
+  original[0].backgroundColor = 'C62828';
   const template = captureTemplate(original, '我的版式', 'violet');
   assert.equal(template.theme, 'violet');
   assert.equal(template.slides[0].title.x, 0.12);
+  assert.equal(template.slides[0].backgroundColor, 'C62828');
   assert.ok(!JSON.stringify(template).includes('私密的论文标题'));
   const next = deck();
   next[0].title = '新标题';
   const applied = applyTemplate(next, template);
   assert.equal(applied[0].title, '新标题');
   assert.equal(applied[0].elements[0].x, 0.12);
+  assert.equal(applied[0].backgroundColor, 'C62828');
   assert.equal(next[0].elements[0].x, 0.075);
 });
 

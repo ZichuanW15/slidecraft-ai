@@ -1,4 +1,4 @@
-import { LAYOUTS, THEMES, defaultElements, syncElements } from './presentation.mjs';
+import { LAYOUTS, THEMES, defaultElements, normalizeBackgroundColor, syncElements } from './presentation.mjs';
 
 export const TEMPLATE_STORAGE_KEY = 'slidecraft-templates-v1';
 const MAX_LIBRARY_ITEMS = 20;
@@ -31,7 +31,7 @@ export function validateTemplate(value) {
     theme: value.theme,
     slides: value.slides.map(slide => {
       if (!slide || !LAYOUTS.includes(slide.layout) || !Array.isArray(slide.bullets) || slide.bullets.length > 8) throw new Error('模板页面无效');
-      return { layout: slide.layout, title: validateSlot(slide.title), bullets: slide.bullets.map(validateSlot) };
+      return { layout: slide.layout, title: validateSlot(slide.title), bullets: slide.bullets.map(validateSlot), ...(slide.backgroundColor ? { backgroundColor: normalizeBackgroundColor(slide.backgroundColor) } : {}) };
     })
   };
 }
@@ -63,7 +63,7 @@ export function captureTemplate(slides, name, theme) {
   const captured = slides.map(slide => {
     const elements = slide.elements || defaultElements(slide);
     const title = elements.find(element => element.id === 'title') || defaultElements(slide)[0];
-    return { layout: slide.layout, title: slotFrom(title), bullets: elements.filter(element => element.role === 'bullet').map(slotFrom) };
+    return { layout: slide.layout, title: slotFrom(title), bullets: elements.filter(element => element.role === 'bullet').map(slotFrom), ...(slide.backgroundColor ? { backgroundColor: slide.backgroundColor } : {}) };
   });
   return validateTemplate({ version: 1, id: crypto.randomUUID(), name, theme, slides: captured });
 }
@@ -81,6 +81,7 @@ export function applyTemplate(slides, inputTemplate) {
     const slide = { ...source, bullets: [...source.bullets] };
     const page = templatePage(template, index, slides.length);
     slide.layout = page.layout;
+    if (page.backgroundColor) slide.backgroundColor = page.backgroundColor; else delete slide.backgroundColor;
     syncElements(slide, true);
     Object.assign(slide.elements.find(element => element.id === 'title'), page.title);
     slide.elements.filter(element => element.role === 'bullet').forEach((element, n) => {

@@ -5,6 +5,24 @@ export const THEMES = {
   violet: { name: '暮紫', bg: 'F7F4FF', ink: '28213F', accent: '815CF5', soft: 'E9E1FF', muted: '797089' }
 };
 
+export function normalizeBackgroundColor(value) {
+  if (typeof value !== 'string') throw new Error('背景色无效');
+  const named = { red: 'C62828', '红色': 'C62828', blue: '1565C0', '蓝色': '1565C0', green: '2E7D32', '绿色': '2E7D32', black: '171717', '黑色': '171717', white: 'FFFFFF', '白色': 'FFFFFF' };
+  const color = named[value.trim().toLowerCase()] || value.trim().replace(/^#/, '');
+  if (!/^[0-9a-f]{6}$/i.test(color)) throw new Error('背景色需要是 #RRGGBB 格式');
+  return color.toUpperCase();
+}
+
+export function slideColors(slide, themeKey = 'anna') {
+  const theme = THEMES[themeKey] || THEMES.anna;
+  if (!/^[0-9a-f]{6}$/i.test(slide?.backgroundColor || '')) return { bg: theme.bg, ink: theme.ink, muted: theme.muted, custom: false };
+  const bg = slide.backgroundColor.toUpperCase();
+  const channels = [0, 2, 4].map(offset => parseInt(bg.slice(offset, offset + 2), 16) / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+  const luminance = channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+  const ink = (1.05 / (luminance + .05)) >= ((luminance + .05) / .05) ? 'FFFFFF' : '171717';
+  return { bg, ink, muted: ink, custom: true };
+}
+
 export function normalizeSlides(value, requestedCount) {
   if (!value || !Array.isArray(value.slides) || value.slides.length < 2 || value.slides.length > 12) throw new Error('AI 返回的页面数量无效');
   if (requestedCount && value.slides.length !== requestedCount) throw new Error(`AI 返回 ${value.slides.length} 页，预期 ${requestedCount} 页`);
@@ -66,29 +84,30 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
   const box = (slide, x, y, w, h, fill = theme.soft, radius = true) => slide.addShape(radius ? shape.roundRect : shape.rect, { x, y, w, h, rectRadius: 0.12, line: { color: fill, transparency: 100 }, fill: { color: fill } });
   slides.forEach((data, index) => {
     const slide = pptx.addSlide();
-    slide.background = { color: theme.bg };
+    const colors = slideColors(data, themeKey);
+    slide.background = { color: colors.bg };
     if (data.elements) {
       for (const element of data.elements) {
         const x = element.x * 13.333, y = element.y * 7.5, w = element.w * 13.333, h = element.h * 7.5;
         if (element.type === 'image') {
           slide.addImage({ data: element.data, x, y, w, h });
         } else {
-          text(slide, element.text || '', x, y, w, h, element.fontSize || 19, !!element.bold, element.role === 'bullet' && data.layout === 'cover' ? theme.muted : theme.ink);
+          text(slide, element.text || '', x, y, w, h, element.fontSize || 19, !!element.bold, element.role === 'bullet' && data.layout === 'cover' ? colors.muted : colors.ink);
         }
       }
       return;
     }
     box(slide, 0.55, 0.48, 0.12, 0.58, theme.accent, false);
-    text(slide, data.title, 0.88, 0.47, 11.5, 0.76, data.layout === 'cover' ? 38 : 30, true);
+    text(slide, data.title, 0.88, 0.47, 11.5, 0.76, data.layout === 'cover' ? 38 : 30, true, colors.ink);
     if (data.layout === 'cover') {
-      text(slide, data.bullets.join('  ·  '), 0.92, 2.45, 10.8, 1.5, 23, false, theme.muted);
+      text(slide, data.bullets.join('  ·  '), 0.92, 2.45, 10.8, 1.5, 23, false, colors.muted);
       box(slide, 0.92, 5.68, 3.2, 0.08, theme.accent, false);
     } else if (data.layout === 'columns' || data.layout === 'comparison') {
       layoutGroups(data).forEach((group, side) => {
         const x = side ? 6.87 : 0.9;
         box(slide, x, 1.7, 5.55, 4.88);
         if (data.layout === 'comparison') text(slide, side ? '方案 B' : '方案 A', x + 0.35, 1.93, 4.7, 0.48, 17, true, theme.accent);
-        group.forEach((line, n) => text(slide, `• ${line}`, x + 0.35, 2.53 + n * 0.82, 4.85, 0.68, 18));
+        group.forEach((line, n) => text(slide, `• ${line}`, x + 0.35, 2.53 + n * 0.82, 4.85, 0.68, 18, false, colors.ink));
       });
     } else if (data.layout === 'process') {
       const count = Math.max(data.bullets.length, 1);
@@ -97,16 +116,16 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
         const x = 0.86 + n * (11.65 / count);
         box(slide, x, 2.5, width, 2.3);
         text(slide, String(n + 1).padStart(2, '0'), x + 0.2, 2.72, width - 0.4, 0.54, 22, true, theme.accent);
-        text(slide, line, x + 0.2, 3.42, width - 0.4, 1.07, 17);
+        text(slide, line, x + 0.2, 3.42, width - 0.4, 1.07, 17, false, colors.ink);
       });
     } else {
       data.bullets.forEach((line, n) => {
         const y = 1.68 + n * Math.min(0.88, 4.7 / Math.max(data.bullets.length, 1));
         box(slide, 0.9, y, 11.5, 0.72);
-        text(slide, `• ${line}`, 1.2, y + 0.07, 10.9, 0.58, 19);
+        text(slide, `• ${line}`, 1.2, y + 0.07, 10.9, 0.58, 19, false, colors.ink);
       });
     }
-    text(slide, `SLIDECRAFT AI  ·  ${index + 1} / ${slides.length}`, 0.9, 7.05, 11.5, 0.24, 9, false, theme.muted);
+    text(slide, `SLIDECRAFT AI  ·  ${index + 1} / ${slides.length}`, 0.9, 7.05, 11.5, 0.24, 9, false, colors.muted);
   });
   return pptx;
 }

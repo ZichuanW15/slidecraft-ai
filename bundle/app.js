@@ -1,5 +1,5 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
-import { normalizeSlides, syncElements, THEMES, createPresentation } from './presentation.mjs';
+import { normalizeSlides, syncElements, slideColors, THEMES, createPresentation } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
 import { extractSource, MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS, MAX_CONTEXT_CHARS } from './source-context.mjs';
@@ -43,8 +43,13 @@ function renderPreview() {
   const root = $('preview');
   root.replaceChildren();
   root.dataset.theme = theme();
-  if (!deck.length) { root.append(item('生成后在这里预览页面', 'empty')); return; }
+  if (!deck.length) { root.style.removeProperty('background-color'); root.style.removeProperty('color'); root.style.removeProperty('--custom-bullet-bg'); root.removeAttribute('data-custom-bg'); root.append(item('生成后在这里预览页面', 'empty')); return; }
   const slide = deck[selected];
+  const colors = slideColors(slide, theme());
+  root.style.setProperty('background-color', `#${colors.bg}`, 'important');
+  root.style.setProperty('color', `#${colors.ink}`, 'important');
+  root.style.setProperty('--custom-bullet-bg', colors.ink === 'FFFFFF' ? '#ffffff29' : '#00000017');
+  if (colors.custom) root.dataset.customBg = ''; else root.removeAttribute('data-custom-bg');
   root.dataset.layout = slide.layout;
   const canvasWidth = root.clientWidth || 800;
   for (const element of slide.elements) {
@@ -538,12 +543,14 @@ $('chat-form').addEventListener('submit', async event => {
   $('new-deck').disabled = true;
   calls++;
   try {
-    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined })) }));
+    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined })) }));
     const context = `当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
-    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"slide":0,"action":"set_text","id":"title","text":"新标题"}]}。操作最多12个。允许 action: set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)。slide 从0开始。只修改用户要求的内容；不要添加虚假数据。`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"slide":0,"action":"set_background","color":"#C62828"}]}。操作最多12个。action 只能是 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)。修改背景色时用 set_background，color 为 #RRGGBB 十六进制颜色；slide 从0开始。只修改用户要求的内容；不要添加虚假数据。`;
     const response = await anna.llm.complete({ messages: [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], maxTokens: 1200, thinking: false });
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
+    tokens += reply.usage?.totalTokens || 0;
+    quota += reply._meta?.quotaConsumed || 0;
     if (reply.stopReason === 'maxTokens') throw new Error('回复被截断，请缩短指令重试');
     const raw = reply.content?.text;
     if (typeof raw !== 'string') throw new Error('AI 未返回修改方案');
@@ -555,8 +562,6 @@ $('chat-form').addEventListener('submit', async event => {
     renderAll();
     pending.textContent = result.message || '修改已完成。';
     chatTurns.push({ user: instruction, assistant: pending.textContent });
-    tokens += reply.usage?.totalTokens || 0;
-    quota += reply._meta?.quotaConsumed || 0;
   } catch (error) { pending.textContent = `修改失败：${llmErrorMessage(error)}。原页面已保留，请手动重试。`; $('chat-input').value = instruction; }
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;
@@ -586,6 +591,8 @@ async function generateDeck(topic) {
     });
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
+    tokens += reply.usage?.totalTokens || 0;
+    quota += reply._meta?.quotaConsumed || 0;
     if (reply.stopReason === 'maxTokens') throw new Error('生成内容被截断，请减少页数后重试');
     const raw = reply.content?.text;
     if (typeof raw !== 'string') throw new Error('AI 未返回文本');
@@ -601,8 +608,6 @@ async function generateDeck(topic) {
     updateChatMode();
     $('status').textContent = `已生成 ${deck.length} 页。可以编辑、切换主题并导出。`;
     pending.textContent = `已生成 ${deck.length} 页。继续告诉我想修改什么。`;
-    tokens += reply.usage?.totalTokens || 0;
-    quota += reply._meta?.quotaConsumed || 0;
   } catch (error) { $('status').textContent = `生成失败：${llmErrorMessage(error)}。`; pending.textContent = $('status').textContent; $('chat-input').value = topic; }
   finally {
     $('usage').textContent = `本次会话：${calls} 次请求，${tokens} tokens，${quota} CU（仅统计已返回的用量）`;

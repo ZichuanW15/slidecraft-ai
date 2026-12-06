@@ -1,4 +1,4 @@
-import { LAYOUTS, syncElements } from './presentation.mjs';
+import { LAYOUTS, normalizeBackgroundColor, syncElements } from './presentation.mjs';
 
 export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID()) {
   if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations) || plan.operations.length > 12) throw new Error('AI 修改方案格式无效');
@@ -30,8 +30,10 @@ export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID(
       if (!LAYOUTS.includes(op.layout)) throw new Error('AI 指定了未知排版');
       slide.layout = op.layout;
       syncElements(slide, true);
+    } else if (['set_background', 'set_background_color', 'set_slide_background', 'change_background'].includes(op.action)) {
+      slide.backgroundColor = normalizeBackgroundColor(op.color ?? op.backgroundColor ?? op.background);
     } else {
-      throw new Error('AI 返回了不支持的修改操作');
+      throw new Error(`AI 返回了不支持的修改操作：${String(op.action).slice(0, 40)}`);
     }
   }
   return { slides: next, message: plan.message.slice(0, 500) };

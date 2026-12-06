@@ -28,3 +28,12 @@ test('invalid AI operations leave the original deck unchanged', () => {
   ] }));
   assert.equal(original[0].title, 'Old title');
 });
+
+test('AI can set a validated slide background without changing other slides', () => {
+  const original = sample();
+  const result = applyEditPlan(original, { message: '封面改为红色', operations: [{ slide: 0, action: 'set_background', color: '#C62828' }] });
+  assert.equal(result.slides[0].backgroundColor, 'C62828');
+  assert.equal(result.slides[1].backgroundColor, undefined);
+  assert.equal(original[0].backgroundColor, undefined);
+  assert.throws(() => applyEditPlan(original, { message: '', operations: [{ slide: 0, action: 'set_background', color: 'url(bad)' }] }), /背景色/);
+});
