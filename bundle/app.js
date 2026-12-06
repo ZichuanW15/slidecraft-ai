@@ -1,5 +1,5 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
-import { normalizeSlides, syncElements, slideColors, THEMES, createPresentation } from './presentation.mjs';
+import { normalizeSlides, syncElements, slideColors, THEMES, createPresentation, FONT_FACES, DEFAULT_FONT } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
 import { extractSource, MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS, MAX_CONTEXT_CHARS } from './source-context.mjs';
@@ -60,17 +60,22 @@ function renderPreview() {
   if (colors.custom) root.dataset.customBg = ''; else root.removeAttribute('data-custom-bg');
   root.dataset.layout = slide.layout;
   const canvasWidth = root.clientWidth || 800;
-  for (const element of slide.elements) {
+  for (const element of [...slide.elements].sort((a, b) => (a.type === 'shape' ? 0 : 1) - (b.type === 'shape' ? 0 : 1))) {
     const node = document.createElement('div');
     node.className = `canvas-element ${element.type} ${element.role || ''} ${element.id === selectedElement ? 'selected' : ''}`;
     node.dataset.id = element.id;
     Object.assign(node.style, { left: `${element.x * 100}%`, top: `${element.y * 100}%`, width: `${element.w * 100}%`, height: `${element.h * 100}%` });
     if (element.type === 'image') {
       const image = document.createElement('img'); image.src = element.data; image.alt = element.alt || '插入的图片'; node.append(image);
+    } else if (element.type === 'shape') {
+      node.style.backgroundColor = `#${element.fillColor || THEMES[theme()].accent}`;
+      node.style.borderRadius = element.shape === 'ellipse' ? '50%' : element.shape === 'roundRect' ? '8px' : '0';
     } else {
       node.textContent = element.text;
-      node.style.fontSize = `${(element.fontSize || 19) * canvasWidth / 960 * 1.333}px`;
-      node.style.fontWeight = element.bold ? '800' : '400';
+      node.style.fontSize = `${(element.fontSize || 19) * canvasWidth / 960}px`;
+      node.style.fontFamily = FONT_FACES.includes(element.fontFace) ? element.fontFace : DEFAULT_FONT;
+      node.style.color = `#${element.color || (element.role === 'bullet' && slide.layout === 'cover' ? colors.muted : colors.ink)}`;
+      node.style.fontWeight = element.bold ? '700' : '400';
     }
     if (element.id === selectedElement) node.append(item('', 'resize-handle'));
     root.append(node);
@@ -95,6 +100,8 @@ function renderEditor() {
   renderElementEditor();
   if (!deck.length) return;
   $('edit-layout').value = deck[selected].layout;
+  $('slide-background').value = `#${slideColors(deck[selected], theme()).bg}`;
+  $('reset-background').hidden = !deck[selected].backgroundColor;
 }
 function renderAll() { renderList(); renderPreview(); renderEditor(); }
 function currentElement() { return deck[selected]?.elements.find(element => element.id === selectedElement); }
@@ -102,8 +109,20 @@ function renderElementEditor() {
   const element = currentElement();
   $('quick-edit').hidden = element?.type !== 'text';
   $('element-size-row').hidden = element?.type !== 'text';
+  $('element-font-row').hidden = element?.type !== 'text';
+  $('element-color-row').hidden = element?.type !== 'text';
+  $('element-bold-row').hidden = element?.type !== 'text';
+  $('shape-type-row').hidden = element?.type !== 'shape';
+  $('shape-fill-row').hidden = element?.type !== 'shape';
   $('delete-element').hidden = !element;
-  if (element?.type === 'text') $('element-size').value = element.fontSize;
+  if (element?.type === 'text') {
+    const colors = slideColors(deck[selected], theme());
+    $('element-size').value = element.fontSize;
+    $('element-font').value = element.fontFace || DEFAULT_FONT;
+    $('element-color').value = `#${element.color || (element.role === 'bullet' && deck[selected].layout === 'cover' ? colors.muted : colors.ink)}`;
+    $('element-bold').checked = !!element.bold;
+  }
+  if (element?.type === 'shape') { $('shape-type').value = element.shape || 'rect'; $('shape-fill').value = `#${element.fillColor || THEMES[theme()].accent}`; }
 }
 function updateTextElement(element, text) {
   element.text = text.slice(0, 500);
@@ -112,6 +131,8 @@ function updateTextElement(element, text) {
 }
 
 $('style').addEventListener('change', () => { renderPreview(); schedulePersist(); });
+$('slide-background').addEventListener('input', () => { if (!deck.length) return; deck[selected].backgroundColor = $('slide-background').value.slice(1).toUpperCase(); renderPreview(); schedulePersist(); });
+$('reset-background').addEventListener('click', () => { if (!deck.length) return; delete deck[selected].backgroundColor; renderAll(); schedulePersist(); });
 $('edit-layout').addEventListener('change', () => {
   if (!deck.length) return;
   deck[selected].layout = $('edit-layout').value;
@@ -169,7 +190,7 @@ function beginInlineEdit(node, element) {
   input.className = 'canvas-inline-editor';
   input.setAttribute('aria-label', '画布文字编辑');
   input.value = element.text;
-  Object.assign(input.style, { left: node.style.left, top: node.style.top, width: node.style.width, height: node.style.height, fontSize: node.style.fontSize, fontWeight: node.style.fontWeight });
+  Object.assign(input.style, { left: node.style.left, top: node.style.top, width: node.style.width, height: node.style.height, fontSize: node.style.fontSize, fontWeight: node.style.fontWeight, fontFamily: node.style.fontFamily, color: node.style.color });
   node.hidden = true;
   $('preview').append(input);
   input.focus(); input.select();
@@ -195,6 +216,11 @@ $('add-text').addEventListener('click', () => {
   deck[selected].elements.push(element); selectedElement = element.id; renderAll(); editSelectedOnCanvas(); schedulePersist();
 });
 $('add-image').addEventListener('click', () => $('image-file').click());
+$('add-shape').addEventListener('click', () => {
+  if (!deck.length) return;
+  const element = { id: crypto.randomUUID(), type: 'shape', shape: 'rect', fillColor: THEMES[theme()].accent, x: .3, y: .35, w: .28, h: .2, role: 'custom' };
+  deck[selected].elements.push(element); selectedElement = element.id; renderAll(); schedulePersist();
+});
 $('image-file').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   event.target.value = '';
@@ -207,6 +233,11 @@ $('image-file').addEventListener('change', async event => {
   } catch (error) { $('status').textContent = `读取图片失败：${error.message}`; }
 });
 $('element-size').addEventListener('input', () => { const element = currentElement(); if (!element || element.type !== 'text') return; element.fontSize = Math.max(10, Math.min(60, Number($('element-size').value) || 20)); renderPreview(); schedulePersist(); });
+$('element-font').addEventListener('change', () => { const element = currentElement(); if (!element || element.type !== 'text' || !FONT_FACES.includes($('element-font').value)) return; element.fontFace = $('element-font').value; renderPreview(); schedulePersist(); });
+$('element-color').addEventListener('input', () => { const element = currentElement(); if (!element || element.type !== 'text') return; element.color = $('element-color').value.slice(1).toUpperCase(); renderPreview(); schedulePersist(); });
+$('element-bold').addEventListener('change', () => { const element = currentElement(); if (!element || element.type !== 'text') return; element.bold = $('element-bold').checked; renderPreview(); schedulePersist(); });
+$('shape-type').addEventListener('change', () => { const element = currentElement(); if (!element || element.type !== 'shape') return; element.shape = $('shape-type').value; renderPreview(); schedulePersist(); });
+$('shape-fill').addEventListener('input', () => { const element = currentElement(); if (!element || element.type !== 'shape') return; element.fillColor = $('shape-fill').value.slice(1).toUpperCase(); renderPreview(); schedulePersist(); });
 $('delete-element').addEventListener('click', () => {
   const element = currentElement(); if (!element) return;
   deck[selected].elements = deck[selected].elements.filter(x => x !== element);
@@ -551,9 +582,9 @@ $('chat-form').addEventListener('submit', async event => {
   $('new-deck').disabled = true;
   calls++;
   try {
-    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined })) }));
+    const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
     const context = `当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
-    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"slide":0,"action":"set_background","color":"#C62828"}]}。操作最多12个。action 只能是 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)。修改背景色时用 set_background，color 为 #RRGGBB 十六进制颜色；slide 从0开始。只修改用户要求的内容；不要添加虚假数据。`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"slide":0,"action":"set_background","color":"#C62828"}]}。操作最多12个。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB；slide 从0开始。只修改用户要求的内容；不要添加虚假数据。`;
     const response = await anna.llm.complete({ messages: [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], maxTokens: 1200, thinking: false });
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;

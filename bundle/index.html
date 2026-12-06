@@ -23,10 +23,16 @@
       <div class="canvas-area">
         <div class="canvas-toolbar"><span id="slide-label">预览</span><button id="export" type="button" disabled>导出 PPTX</button></div>
         <div id="canvas-tools" class="canvas-tools" hidden>
-          <button id="add-text" type="button">＋ 文字</button><button id="add-image" type="button">＋ 图片</button>
+          <button id="add-text" type="button">＋ 文字</button><button id="add-image" type="button">＋ 图片</button><button id="add-shape" type="button">＋ 图形</button>
           <label class="tool-field">排版 <select id="edit-layout" aria-label="当前页排版"><option value="cover">封面</option><option value="bullets">要点</option><option value="columns">双栏</option><option value="comparison">对比</option><option value="process">流程</option><option value="summary">总结</option></select></label>
+          <label class="tool-field">页面背景 <input id="slide-background" type="color" aria-label="当前页背景颜色"></label><button id="reset-background" type="button">恢复主题背景</button>
           <button id="quick-edit" type="button" hidden>编辑选中文字</button>
+          <label id="element-font-row" class="tool-field" hidden>字体 <select id="element-font" aria-label="选中文字字体"><option value="Microsoft YaHei">微软雅黑</option><option value="Arial">Arial</option><option value="SimSun">宋体</option><option value="KaiTi">楷体</option></select></label>
           <label id="element-size-row" class="tool-field" hidden>字号 <input id="element-size" type="number" min="10" max="60" value="20" aria-label="选中文字字号"></label>
+          <label id="element-color-row" class="tool-field" hidden>字色 <input id="element-color" type="color" aria-label="选中文字颜色"></label>
+          <label id="element-bold-row" class="tool-field" hidden>加粗 <input id="element-bold" type="checkbox" aria-label="选中文字加粗"></label>
+          <label id="shape-type-row" class="tool-field" hidden>图形 <select id="shape-type" aria-label="选中图形形状"><option value="rect">矩形</option><option value="roundRect">圆角矩形</option><option value="ellipse">椭圆</option></select></label>
+          <label id="shape-fill-row" class="tool-field" hidden>填充 <input id="shape-fill" type="color" aria-label="选中图形填充颜色"></label>
           <button id="delete-element" type="button" hidden>删除选中元素</button>
           <input id="image-file" type="file" accept="image/png,image/jpeg" hidden>
           <span>双击文字直接编辑；拖动元素或右下角调整大小</span>
@@ -39,10 +45,10 @@
   <p id="status" class="status-toast" role="status" hidden></p>
   <dialog id="template-dialog" aria-label="模板库">
     <div class="template-heading"><div><div class="eyebrow">TEMPLATE LIBRARY</div><h2>模板库</h2></div><button id="template-close" type="button" aria-label="关闭模板库">×</button></div>
-    <p class="template-help">选择模板用于下一次生成；也可将模板套用到当前作品。模板保留版式，不保存正文。</p>
+    <p class="template-help">选择模板用于下一次生成；也可将模板套用到当前作品。保存的模板保留版式、颜色与图形，不保存正文。</p>
     <div id="template-list" class="template-list"></div>
     <div class="template-actions"><label>模板名称 <input id="template-name" maxlength="80" placeholder="例如：我的项目汇报模板"></label><button id="template-save" type="button" disabled>保存当前版式</button><label class="template-import" for="template-file">＋ 导入模板 JSON / PPTX</label><input id="template-file" type="file" accept=".json,.pptx" hidden></div>
-    <p id="template-status" role="status">可导入 SlideCraft 模板 JSON；PPTX 仅识别文字框的位置和字号。</p>
+    <p id="template-status" role="status">可导入 SlideCraft 模板 JSON；外部 PPTX 目前仅识别文字框的位置和字号。</p>
   </dialog>
   <script src="./vendor/pptxgen.bundle.js"></script>
   <script src="./vendor/jszip.min.js"></script>

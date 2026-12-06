@@ -38,6 +38,22 @@ test('custom background is exported on the requested slide', async () => {
   assert.doesNotMatch(second, /C62828/);
 });
 
+test('text style, bullet card and shapes are written as editable PPTX objects', async () => {
+  const slides = normalizeSlides({ slides: [{ title: 'Styled', bullets: ['Highlighted point'] }, { title: 'End', bullets: [] }] }, 2);
+  slides.forEach(slide => syncElements(slide, true));
+  Object.assign(slides[0].elements[0], { fontFace: 'Arial', fontSize: 42, color: 'C62828' });
+  slides[0].elements.push({ id: 'shape-1', type: 'shape', shape: 'ellipse', fillColor: '1565C0', x: .5, y: .5, w: .2, h: .2, role: 'custom' });
+  const zip = await JSZip.loadAsync(await createPresentation(PptxGenJS, slides).write({ outputType: 'nodebuffer' }));
+  const xml = await zip.files['ppt/slides/slide1.xml'].async('string');
+  assert.match(xml, /typeface="Arial"/);
+  assert.match(xml, /sz="4200"/);
+  assert.match(xml, /C62828/);
+  assert.match(xml, /1565C0/);
+  assert.match(xml, /<a:prstGeom prst="ellipse"/);
+  assert.match(xml, /FBE8DA/);
+  assert.match(xml, /Highlighted point/);
+});
+
 test('changing layout preserves user-added elements', () => {
   const [slide] = normalizeSlides({ slides: [{ title: 'One', bullets: ['A'] }, { title: 'Two', bullets: [] }] }, 2);
   syncElements(slide, true);

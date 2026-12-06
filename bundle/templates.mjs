@@ -1,9 +1,9 @@
-import { LAYOUTS, THEMES, defaultElements, normalizeBackgroundColor, syncElements } from './presentation.mjs';
+import { LAYOUTS, THEMES, FONT_FACES, SHAPE_TYPES, defaultElements, normalizeBackgroundColor, normalizeStyleColor, syncElements } from './presentation.mjs';
 
 export const TEMPLATE_STORAGE_KEY = 'slidecraft-templates-v1';
 const MAX_LIBRARY_ITEMS = 20;
 const MAX_TEMPLATE_BYTES = 8_000_000;
-const SLOT_KEYS = ['x', 'y', 'w', 'h', 'fontSize', 'bold'];
+const SLOT_KEYS = ['x', 'y', 'w', 'h', 'fontSize', 'bold', 'fontFace', 'color'];
 
 export function isSaveTemplateCommand(value) {
   return /(?:保存|存进|存到|收藏).*(?:模板|template)/i.test(value);
@@ -18,7 +18,15 @@ function validateSlot(slot) {
   for (const key of ['x', 'y', 'w', 'h']) if (!Number.isFinite(slot[key]) || slot[key] < 0 || slot[key] > 1) throw new Error('模板文字框位置无效');
   if (slot.w <= 0 || slot.h <= 0 || slot.x + slot.w > 1.01 || slot.y + slot.h > 1.01) throw new Error('模板文字框尺寸无效');
   if (!Number.isFinite(slot.fontSize) || slot.fontSize < 8 || slot.fontSize > 72 || typeof slot.bold !== 'boolean') throw new Error('模板文字样式无效');
-  return Object.fromEntries(SLOT_KEYS.map(key => [key, slot[key]]));
+  if (slot.fontFace !== undefined && !FONT_FACES.includes(slot.fontFace)) throw new Error('模板字体无效');
+  return { ...Object.fromEntries(['x', 'y', 'w', 'h', 'fontSize', 'bold'].map(key => [key, slot[key]])), ...(slot.fontFace ? { fontFace: slot.fontFace } : {}), ...(slot.color ? { color: normalizeStyleColor(slot.color, '模板字色') } : {}) };
+}
+
+function validateDecoration(element) {
+  if (!element || !SHAPE_TYPES.includes(element.shape)) throw new Error('模板图形无效');
+  const { x, y, w, h } = element;
+  if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.01 || y + h > 1.01) throw new Error('模板图形位置无效');
+  return { shape: element.shape, fillColor: normalizeStyleColor(element.fillColor, '模板图形填充色'), x, y, w, h };
 }
 
 export function validateTemplate(value) {
@@ -31,7 +39,8 @@ export function validateTemplate(value) {
     theme: value.theme,
     slides: value.slides.map(slide => {
       if (!slide || !LAYOUTS.includes(slide.layout) || !Array.isArray(slide.bullets) || slide.bullets.length > 8) throw new Error('模板页面无效');
-      return { layout: slide.layout, title: validateSlot(slide.title), bullets: slide.bullets.map(validateSlot), ...(slide.backgroundColor ? { backgroundColor: normalizeBackgroundColor(slide.backgroundColor) } : {}) };
+      if (slide.decorations && (!Array.isArray(slide.decorations) || slide.decorations.length > 20)) throw new Error('模板图形数量无效');
+      return { layout: slide.layout, title: validateSlot(slide.title), bullets: slide.bullets.map(validateSlot), decorations: (slide.decorations || []).map(validateDecoration), ...(slide.backgroundColor ? { backgroundColor: normalizeBackgroundColor(slide.backgroundColor) } : {}) };
     })
   };
 }
@@ -63,7 +72,7 @@ export function captureTemplate(slides, name, theme) {
   const captured = slides.map(slide => {
     const elements = slide.elements || defaultElements(slide);
     const title = elements.find(element => element.id === 'title') || defaultElements(slide)[0];
-    return { layout: slide.layout, title: slotFrom(title), bullets: elements.filter(element => element.role === 'bullet').map(slotFrom), ...(slide.backgroundColor ? { backgroundColor: slide.backgroundColor } : {}) };
+    return { layout: slide.layout, title: slotFrom(title), bullets: elements.filter(element => element.role === 'bullet').map(slotFrom), decorations: elements.filter(element => element.type === 'shape').map(({ shape, fillColor, x, y, w, h }) => ({ shape, fillColor, x, y, w, h })), ...(slide.backgroundColor ? { backgroundColor: slide.backgroundColor } : {}) };
   });
   return validateTemplate({ version: 1, id: crypto.randomUUID(), name, theme, slides: captured });
 }
@@ -83,10 +92,12 @@ export function applyTemplate(slides, inputTemplate) {
     slide.layout = page.layout;
     if (page.backgroundColor) slide.backgroundColor = page.backgroundColor; else delete slide.backgroundColor;
     syncElements(slide, true);
+    slide.elements = slide.elements.filter(element => element.type !== 'shape');
     Object.assign(slide.elements.find(element => element.id === 'title'), page.title);
     slide.elements.filter(element => element.role === 'bullet').forEach((element, n) => {
       if (page.bullets[n]) Object.assign(element, page.bullets[n]);
     });
+    for (const shape of page.decorations) slide.elements.push({ ...shape, id: crypto.randomUUID(), type: 'shape', role: 'custom' });
     return slide;
   });
 }

@@ -1,17 +1,21 @@
 export const LAYOUTS = ['cover', 'bullets', 'columns', 'comparison', 'process', 'summary'];
+export const FONT_FACES = ['Microsoft YaHei', 'Arial', 'SimSun', 'KaiTi'];
+export const DEFAULT_FONT = FONT_FACES[0];
+export const SHAPE_TYPES = ['rect', 'roundRect', 'ellipse'];
 export const THEMES = {
   anna: { name: '暖光', bg: 'FFFAF5', ink: '242337', accent: 'E66E36', soft: 'FBE8DA', muted: '777586' },
   midnight: { name: '深海', bg: '142139', ink: 'F8FAFF', accent: '63D4C7', soft: '263A55', muted: 'B4C5D7' },
   violet: { name: '暮紫', bg: 'F7F4FF', ink: '28213F', accent: '815CF5', soft: 'E9E1FF', muted: '797089' }
 };
 
-export function normalizeBackgroundColor(value) {
-  if (typeof value !== 'string') throw new Error('背景色无效');
+export function normalizeStyleColor(value, label = '颜色') {
+  if (typeof value !== 'string') throw new Error(`${label}无效`);
   const named = { red: 'C62828', '红色': 'C62828', blue: '1565C0', '蓝色': '1565C0', green: '2E7D32', '绿色': '2E7D32', black: '171717', '黑色': '171717', white: 'FFFFFF', '白色': 'FFFFFF' };
   const color = named[value.trim().toLowerCase()] || value.trim().replace(/^#/, '');
-  if (!/^[0-9a-f]{6}$/i.test(color)) throw new Error('背景色需要是 #RRGGBB 格式');
+  if (!/^[0-9a-f]{6}$/i.test(color)) throw new Error(`${label}需要是 #RRGGBB 格式`);
   return color.toUpperCase();
 }
+export function normalizeBackgroundColor(value) { return normalizeStyleColor(value, '背景色'); }
 
 export function slideColors(slide, themeKey = 'anna') {
   const theme = THEMES[themeKey] || THEMES.anna;
@@ -64,7 +68,7 @@ export function syncElements(slide, resetLayout = false) {
   if (!resetLayout) {
     for (const element of defaults) {
       const previous = slide.elements?.find(item => item.id === element.id);
-      if (previous) Object.assign(element, { x: previous.x, y: previous.y, w: previous.w, h: previous.h, fontSize: previous.fontSize });
+      if (previous) Object.assign(element, { x: previous.x, y: previous.y, w: previous.w, h: previous.h, fontSize: previous.fontSize, fontFace: previous.fontFace, color: previous.color, bold: previous.bold });
     }
   }
   slide.elements = [...defaults, ...custom];
@@ -76,23 +80,34 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
   const theme = THEMES[themeKey] || THEMES.anna;
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
+  pptx.theme = { headFontFace: DEFAULT_FONT, bodyFontFace: DEFAULT_FONT, lang: 'zh-CN' };
   pptx.author = 'SlideCraft AI';
   pptx.subject = 'Editable presentation';
   pptx.title = slides[0].title;
   const shape = pptx.ShapeType;
-  const text = (slide, content, x, y, w, h, size = 22, bold = false, color = theme.ink) => slide.addText(content, { x, y, w, h, fontFace: 'Aptos', fontSize: size, bold, color, margin: 0.05, breakLine: false, valign: 'mid' });
+  const text = (slide, content, x, y, w, h, size = 22, bold = false, color = theme.ink) => slide.addText(content, { x, y, w, h, fontFace: DEFAULT_FONT, fontSize: size, bold, color, margin: 0, breakLine: false, valign: 'top' });
   const box = (slide, x, y, w, h, fill = theme.soft, radius = true) => slide.addShape(radius ? shape.roundRect : shape.rect, { x, y, w, h, rectRadius: 0.12, line: { color: fill, transparency: 100 }, fill: { color: fill } });
   slides.forEach((data, index) => {
     const slide = pptx.addSlide();
     const colors = slideColors(data, themeKey);
     slide.background = { color: colors.bg };
     if (data.elements) {
-      for (const element of data.elements) {
+      for (const element of [...data.elements].sort((a, b) => (a.type === 'shape' ? 0 : 1) - (b.type === 'shape' ? 0 : 1))) {
         const x = element.x * 13.333, y = element.y * 7.5, w = element.w * 13.333, h = element.h * 7.5;
         if (element.type === 'image') {
           slide.addImage({ data: element.data, x, y, w, h });
-        } else {
-          text(slide, element.text || '', x, y, w, h, element.fontSize || 19, !!element.bold, element.role === 'bullet' && data.layout === 'cover' ? colors.muted : colors.ink);
+        } else if (element.type === 'shape') {
+          const shapeName = SHAPE_TYPES.includes(element.shape) ? element.shape : 'rect';
+          const fill = /^[0-9a-f]{6}$/i.test(element.fillColor || '') ? element.fillColor : theme.accent;
+          slide.addShape(shape[shapeName], { x, y, w, h, rectRadius: 0.08, line: { color: fill, transparency: 100 }, fill: { color: fill } });
+        } else if (element.type === 'text') {
+          if (element.role === 'bullet') {
+            const fill = colors.custom
+              ? { color: colors.ink === 'FFFFFF' ? 'FFFFFF' : '000000', transparency: colors.ink === 'FFFFFF' ? 84 : 91 }
+              : { color: theme.soft };
+            slide.addShape(shape.roundRect, { x, y, w, h, rectRadius: 0.08, line: { color: theme.soft, transparency: 100 }, fill });
+          }
+          slide.addText(element.text || '', { x, y, w, h, fontFace: FONT_FACES.includes(element.fontFace) ? element.fontFace : DEFAULT_FONT, fontSize: element.fontSize || 19, bold: !!element.bold, color: /^[0-9a-f]{6}$/i.test(element.color || '') ? element.color : element.role === 'bullet' && data.layout === 'cover' ? colors.muted : colors.ink, margin: 0, breakLine: false, valign: 'top' });
         }
       }
       return;
