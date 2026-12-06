@@ -140,7 +140,7 @@ test('normalizes every layout and exports editable slide text', async () => {
     const bytes = await pptx.write({ outputType: 'nodebuffer' });
     const zip = await JSZip.loadAsync(bytes);
     const xml = Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/.test(path)).sort();
-    assert.equal(xml.length, 6);
+    assert.equal(xml.length, LAYOUTS.length);
     for (let index = 0; index < xml.length; index++) {
       const content = await zip.files[xml[index]].async('string');
       assert.match(content, new RegExp(`Title ${index}`));

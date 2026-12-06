@@ -17,9 +17,27 @@ test('AI composition becomes a real PPTX before it is imported into the editor',
   assert.deepEqual(imported, { slides, theme: 'anna' });
 });
 
-test('unrelated PPTX cannot silently open as a fully editable SlideCraft deck', async () => {
+test('invalid PPTX without slides is rejected', async () => {
   const zip = new JSZip();
   zip.file('ppt/presentation.xml', '<presentation/>');
   const file = new Blob([await zip.generateAsync({ type: 'uint8array' })]);
-  await assert.rejects(importDeckFile(file, JSZip), /可编辑数据/);
+  await assert.rejects(importDeckFile(file, JSZip), /没有可导入的页面/);
+});
+
+test('external PPTX imports positioned text and image as editable elements', async () => {
+  const pptx = new PptxGenJS();
+  pptx.layout = 'LAYOUT_WIDE';
+  const slide = pptx.addSlide();
+  slide.addText('External title', { x: 1, y: .7, w: 6, h: .6, fontSize: 28 });
+  slide.addText('Body beside image', { x: 1, y: 2, w: 5, h: 1 });
+  slide.addImage({ data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lFoAAAAASUVORK5CYII=', x: 8, y: 2, w: 2, h: 2 });
+  const file = await pptx.write({ outputType: 'blob' });
+  const imported = await importDeckFile(file, JSZip);
+  assert.equal(imported.slides[0].layout, 'freeform');
+  assert.equal(imported.slides[0].title, 'External title');
+  assert.ok(imported.slides[0].elements.some(element => element.type === 'text' && element.text === 'Body beside image'));
+  assert.ok(imported.slides[0].elements.some(element => element.type === 'image' && element.data.startsWith('data:image/png;base64,')));
+  const roundTrip = await createDeckFile(PptxGenJS, JSZip, imported.slides, imported.theme);
+  const reopened = await importDeckFile(roundTrip, JSZip);
+  assert.deepEqual(reopened.slides, imported.slides);
 });

@@ -1,5 +1,5 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
-import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT } from './presentation.mjs';
+import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT, addSourceImage, elementLayer } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
 import { MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS } from './source-context.mjs';
@@ -7,6 +7,7 @@ import { uploadSourceFile, completeWithSources } from './file-source.mjs';
 import { createDeckFile, importDeckFile } from './deck-file.mjs';
 import { createDeckLibrary, referencedDeckTemplate } from './deck-library.mjs';
 import { isFullRegenerationRequest } from './chat-intent.mjs';
+import { imageGenerationIntent } from './image-intent.mjs';
 import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, applyTemplate, importJsonTemplate, isSaveTemplateCommand } from './templates.mjs';
 import { createSessionStore, migrateLegacyHistory } from './session-store.mjs';
 
@@ -43,7 +44,7 @@ let sessionTitle = '';
 let saveTimer;
 let saveQueue = Promise.resolve();
 const greeting = '告诉我演示主题，我会生成可编辑的幻灯片。生成后，继续在这里告诉我想修改什么。';
-const labels = { cover: '封面', bullets: '要点', columns: '双栏', comparison: '对比', process: '流程', summary: '总结' };
+const labels = { cover: '封面', bullets: '要点', columns: '双栏', comparison: '对比', process: '流程', summary: '总结', freeform: '自由画布' };
 function llmErrorMessage(error) {
   const message = error?.message || String(error);
   if (/OpenAIModelNotFoundError|no longer available|no provider serves this model|model not found/i.test(message)) {
@@ -70,7 +71,7 @@ function renderPreview() {
   if (colors.custom) root.dataset.customBg = ''; else root.removeAttribute('data-custom-bg');
   root.dataset.layout = slide.layout;
   const canvasWidth = root.clientWidth || 800;
-  for (const element of [...slide.elements].sort((a, b) => (a.type === 'shape' ? 0 : 1) - (b.type === 'shape' ? 0 : 1))) {
+  for (const element of (slide.imported ? slide.elements : [...slide.elements].sort((a, b) => elementLayer(a) - elementLayer(b)))) {
     const node = document.createElement('div');
     node.className = `canvas-element ${element.type} ${element.role || ''} ${element.id === selectedElement ? 'selected' : ''}`;
     node.dataset.id = element.id;
@@ -274,6 +275,31 @@ $('export').addEventListener('click', async () => {
     $('status').textContent = 'PPTX 已生成；请检查浏览器下载。';
   } catch (error) { $('status').textContent = `导出失败：${error.message}`; renderAll(); }
   finally { $('export').disabled = !deck.length; }
+});
+$('import-pptx').addEventListener('click', () => $('import-pptx-file').click());
+$('import-pptx-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    if (!/\.pptx$/i.test(file.name) || file.size > 20_000_000) throw new Error('请选择不超过 20 MB 的 PPTX 文件');
+    $('status').textContent = '正在导入 PPTX…';
+    const imported = await importDeckFile(file, window.JSZip);
+    for (const slide of imported.slides) for (const element of slide.elements) {
+      if (element.type !== 'image' || element.r2Key) continue;
+      const match = /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(element.data || '');
+      if (!match) continue;
+      const extension = match[1] === 'image/png' ? 'png' : 'jpg';
+      const bytes = Math.floor(match[2].length * .75);
+      const stored = await uploadSourceFile({ name: `imported-${crypto.randomUUID()}.${extension}`, size: bytes, type: match[1] }, anna.upload, async () => match[2], 8_000_000);
+      element.r2Key = stored.r2Key; element.mime = match[1];
+    }
+    if (await persistConversation() === false) throw new Error('当前对话尚未保存');
+    deck = imported.slides; currentTheme = imported.theme; currentTopic = file.name.replace(/\.pptx$/i, '');
+    selected = 0; selectedElement = null; chatTurns.length = 0;
+    renderAll(); updateChatMode(); schedulePersist();
+    $('status').textContent = imported.warning || `已导入 ${deck.length} 页 PPTX。`;
+  } catch (error) { $('status').textContent = `导入失败：${error.message}`; }
 });
 
 function appendChat(text, who) {
@@ -680,6 +706,45 @@ $('history-back').addEventListener('click', () => showHistory(false));
 $('history-new').addEventListener('click', () => $('new-deck').click());
 $('history-query').addEventListener('input', renderSessionList);
 $('chat-input').addEventListener('input', schedulePersist);
+async function generateSlideImage(instruction, intent) {
+  appendChat(instruction, 'user'); $('chat-input').value = '';
+  const pending = appendChat('正在生成图片并安排图文位置…', 'assistant');
+  $('chat-send').disabled = true; $('new-deck').disabled = true;
+  calls++;
+  try {
+    if (!anna?.image?.generate) throw new Error('当前 Anna SDK 不支持图片生成');
+    const slide = deck[intent.slide];
+    const prompt = `${instruction}。用于演示文稿第 ${intent.slide + 1} 页。页面主题：${slide.title}。要点：${slide.bullets.join('；')}。生成一张适合演示文稿的清晰横向配图；不要在图中绘制文字。`;
+    const response = await anna.image.generate({ prompt, n: 1 });
+    if (response?.ok === false) throw new Error(response.error?.message || 'Anna 图片生成失败');
+    const result = response?.result ?? response;
+    quota += result.usage?.quotaConsumed || result._meta?.quotaConsumed || 0;
+    const image = result.images?.[0];
+    if (!image?.url) throw new Error('Anna 没有返回图片链接');
+    const downloaded = await fetch(image.url);
+    if (!downloaded.ok) throw new Error('无法下载生成的图片');
+    let blob = await downloaded.blob();
+    if (!['image/png', 'image/jpeg'].includes(blob.type)) {
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close();
+      blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('无法转换生成的图片格式');
+    }
+    const extension = blob.type === 'image/png' ? 'png' : blob.type === 'image/jpeg' ? 'jpg' : null;
+    if (!extension) throw new Error('图片格式需为 PNG 或 JPEG');
+    const source = await uploadSourceFile(new File([blob], `generated-${Date.now()}.${extension}`, { type: blob.type }), anna.upload, undefined, 8_000_000);
+    const next = deck.map((page, index) => index === intent.slide ? { ...page, elements: page.elements.map(element => ({ ...element })) } : page);
+    addSourceImage(next[intent.slide], [source], { sourceIndex: 0 });
+    const file = await createDeckFile(window.PptxGenJS, window.JSZip, next, theme());
+    const imported = await importDeckFile(file, window.JSZip);
+    deck = imported.slides; selected = intent.slide; selectedElement = null;
+    renderAll(); schedulePersist();
+    pending.textContent = `已在第 ${intent.slide + 1} 页加入图片，并调整文字位置。`;
+    chatTurns.push({ user: instruction, assistant: pending.textContent });
+  } catch (error) { pending.textContent = `图片生成失败：${llmErrorMessage(error)}。原页面已保留。`; $('chat-input').value = instruction; }
+  finally { $('chat-send').disabled = false; $('new-deck').disabled = false; schedulePersist(); }
+}
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const instruction = $('chat-input').value.trim();
@@ -694,6 +759,10 @@ $('chat-form').addEventListener('submit', async event => {
     return;
   }
   if (sources.some(source => !source.r2Key && !source.text?.trim())) { $('status').textContent = '旧版资料文字为空，请修改或移除后再发送。'; return; }
+  if (deck.length) {
+    try { const imageIntent = imageGenerationIntent(instruction, deck.length, selected); if (imageIntent) { await generateSlideImage(instruction, imageIntent); return; } }
+    catch (error) { $('status').textContent = error.message; return; }
+  }
   if (deck.length && isFullRegenerationRequest(instruction)) { await generateDeck(instruction, true); return; }
   if (deck.length && referencedDeckTemplate(instruction, savedDeckTemplates) && /(?:以|按照|基于).*(?:模板|风格)/.test(instruction)) { await generateDeck(instruction); return; }
   if (!deck.length) { await generateDeck(instruction); return; }
@@ -707,7 +776,7 @@ $('chat-form').addEventListener('submit', async event => {
     const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, hasBackgroundImage: !!slide.backgroundImage, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
     const imageSources = sources.map((source, index) => source.mime?.startsWith('image/') ? { sourceIndex: index, name: source.name } : null).filter(Boolean);
     const context = `当前视觉主题为${theme()}，共有${deck.length}页。可用图片资料：${JSON.stringify(imageSources)}。当前演示文稿：${JSON.stringify(summary)}\n元素定位：删除或修改元素时，id 必须来自目标页 elements 中现有的 id，不能自造；可附 matchText 填元素修改前的完整文字，以便校验和唯一定位。一次删除多个要点时沿用上面列出的原始 id。\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
-    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_background_image(sourceIndex)、remove_background_image、add_image(sourceIndex,x?,y?,w?,h?)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout,backgroundImageSource?,images?)。图片必须引用可用图片资料中的 sourceIndex，从0开始；用户要求用上传图片做背景时用 set_background_image，要求插入图片时用 add_image。图片位置和尺寸是0到1的画布比例，必须在画布内。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_background_image(sourceIndex)、remove_background_image、add_image(sourceIndex,x?,y?,w?,h?)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout,backgroundImageSource?,images?)。图片必须引用可用图片资料中的 sourceIndex，从0开始；用户要求用上传图片做背景时用 set_background_image，要求插入图片时用 add_image。图片位置和尺寸是0到1的画布比例，必须在画布内；图片与文字不要重叠。可用 freeform 排版来自由构图。若用户要求新生成图片，不要凭空填 sourceIndex；图片生成由应用单独处理。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
     const response = await completeWithSources(anna, sources, [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], addingPages ? 1800 : 1200);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
@@ -757,7 +826,7 @@ async function generateDeck(topic, regenerate = false) {
     const designInstruction = `请设计完整的幻灯片视觉，而不只是列大纲。每页必须有具体、有意义的 title，不能写“无标题”“标题”等占位词。文字框之间不能重叠，正文与标题要留出空间。每页可额外返回 backgroundColor（#RRGGBB）、titleStyle、bulletStyles、shapes、texts。titleStyle 和 bulletStyles 的每项可含 x,y,w,h,fontSize,fontFace,color,bold；shapes 每项为 {shape:"rect|roundRect|ellipse",color:"#RRGGBB",x,y,w,h}；texts 每项为 {text,x,y,w,h,fontSize?,fontFace?,color?,bold?}。坐标和尺寸均是0到1的页面比例且不能越界。可用字体为 Microsoft YaHei、Arial、SimSun、KaiTi。若给了参考 PPTX，尽量沿用其具体配色、文字层级和构图。${referenceTemplate?.design?.length ? `参考演示的结构化设计提示：${JSON.stringify(referenceTemplate.design)}。` : ''}`;
     const sourceInstruction = `${sourceContext.text ? `${sourceContext.text}\n` : ''}${previousContext}${designInstruction}\n`;
     const response = await completeWithSources(anna, requestSources, [
-      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。${referenceTemplate ? `附件中的“${referenceTemplate.name}.pptx”是风格模板：参考其配色、字体层级、留白和版式，但不要照抄旧文字内容。` : ''}由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
+      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。${referenceTemplate ? `附件中的“${referenceTemplate.name}.pptx”是风格模板：参考其配色、字体层级、留白和版式，但不要照抄旧文字内容。` : ''}由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。可用图片资料：${JSON.stringify(sources.map((source, sourceIndex) => source.mime?.startsWith('image/') ? { sourceIndex, name: source.name } : null).filter(Boolean))}。用户要求将上传图片设为背景时，在相应页面填 backgroundImageSource（图片资料的 sourceIndex）；要求把图片放入页面时填 images:[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]。图片位置和尺寸是0到1的画布比例，必须在画布内。不要仅用文字描述图片代替插入。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets","backgroundImageSource":0,"images":[{"sourceIndex":0,"x":0.3,"y":0.3,"w":0.4,"h":0.4}]}]}。没有图片时省略图片字段。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary、freeform。需要自由构图时用 freeform，并用 titleStyle、bulletStyles、texts 和 shapes 指定元素位置。图片与正文必须占不同区域，不得重叠。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
     ], 4000);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;

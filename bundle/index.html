@@ -21,10 +21,10 @@
     <section class="workspace" aria-label="幻灯片预览">
       <div class="slide-list"><div class="panel-title">页面列表</div><nav id="slides" aria-label="页面列表"></nav></div>
       <div class="canvas-area">
-        <div class="canvas-toolbar"><span id="slide-label">预览</span><button id="export" type="button" disabled>导出 PPTX</button></div>
+        <div class="canvas-toolbar"><span id="slide-label">预览</span><div class="canvas-file-actions"><button id="import-pptx" type="button">导入 PPTX</button><input id="import-pptx-file" type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden><button id="export" type="button" disabled>导出 PPTX</button></div></div>
         <div id="canvas-tools" class="canvas-tools" hidden>
           <button id="add-text" type="button">＋ 文字</button><button id="add-image" type="button">＋ 图片</button><button id="add-shape" type="button">＋ 图形</button>
-          <label class="tool-field">排版 <select id="edit-layout" aria-label="当前页排版"><option value="cover">封面</option><option value="bullets">要点</option><option value="columns">双栏</option><option value="comparison">对比</option><option value="process">流程</option><option value="summary">总结</option></select></label>
+          <label class="tool-field">排版 <select id="edit-layout" aria-label="当前页排版"><option value="freeform">自由画布</option><option value="cover">封面</option><option value="bullets">要点</option><option value="columns">双栏</option><option value="comparison">对比</option><option value="process">流程</option><option value="summary">总结</option></select></label>
           <label class="tool-field">页面背景 <input id="slide-background" type="color" aria-label="当前页背景颜色"></label><button id="reset-background" type="button">恢复主题背景</button>
           <button id="quick-edit" type="button" hidden>编辑选中文字</button>
           <label id="element-font-row" class="tool-field" hidden>字体 <select id="element-font" aria-label="选中文字字体"><option value="Microsoft YaHei">微软雅黑</option><option value="Arial">Arial</option><option value="SimSun">宋体</option><option value="KaiTi">楷体</option></select></label>

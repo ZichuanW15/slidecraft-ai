@@ -20,13 +20,13 @@ function readBase64(file) {
   });
 }
 
-export async function uploadSourceFile(file, upload, encode = readBase64) {
+export async function uploadSourceFile(file, upload, encode = readBase64, imageLimit = MAX_EMBEDDED_IMAGE_BYTES) {
   if (!file || typeof file.name !== 'string' || !upload?.inline) throw new Error('无法上传文件');
   const type = file.name.split('.').pop().toLowerCase();
   const mime = MIME_TYPES[type];
   if (!mime) throw new Error('支持 PDF、DOCX、PPTX、TXT、Markdown 和 PNG/JPEG');
   if (file.size > MAX_DIRECT_FILE_BYTES) throw new Error('文件不能超过 8 MB');
-  if (mime.startsWith('image/') && file.size > MAX_EMBEDDED_IMAGE_BYTES) throw new Error('要放入 PPT 的图片不能超过 2 MB，请压缩后重新添加');
+  if (mime.startsWith('image/') && file.size > imageLimit) throw new Error(`要放入 PPT 的图片不能超过 ${imageLimit / 1_000_000} MB，请压缩后重新添加`);
   const base64 = await encode(file);
   const result = await upload.inline({ filename: file.name, mime_type: mime, content_b64: base64, purpose: 'user_artifact' });
   if (!result?.r2_key) throw new Error('Anna 未返回文件引用');

@@ -1,4 +1,4 @@
-export const LAYOUTS = ['cover', 'bullets', 'columns', 'comparison', 'process', 'summary'];
+export const LAYOUTS = ['cover', 'bullets', 'columns', 'comparison', 'process', 'summary', 'freeform'];
 export const FONT_FACES = ['Microsoft YaHei', 'Arial', 'SimSun', 'KaiTi'];
 export const DEFAULT_FONT = FONT_FACES[0];
 export const SHAPE_TYPES = ['rect', 'roundRect', 'ellipse'];
@@ -26,10 +26,33 @@ export function imageFromSource(sources, sourceIndex) {
 
 export function addSourceImage(slide, sources, spec, idFactory = () => crypto.randomUUID()) {
   const image = imageFromSource(sources, spec.sourceIndex);
-  const position = { x: spec.x ?? .3, y: spec.y ?? .3, w: spec.w ?? .4, h: spec.h ?? .4 };
+  const position = { x: spec.x ?? .56, y: spec.y ?? .3, w: spec.w ?? .36, h: spec.h ?? .5 };
   if (Object.values(position).some(value => typeof value !== 'number' || !Number.isFinite(value)) || position.w <= 0 || position.h <= 0 || position.x < 0 || position.y < 0 || position.x + position.w > 1 || position.y + position.h > 1) throw new Error('图片位置或尺寸无效');
-  slide.elements.push({ id: idFactory(), type: 'image', ...image, ...position, role: 'custom' });
+  const element = { id: idFactory(), type: 'image', ...image, ...position, role: 'custom' };
+  const firstText = slide.elements.findIndex(item => item.type === 'text');
+  if (slide.imported && firstText >= 0) slide.elements.splice(firstText, 0, element);
+  else slide.elements.push(element);
+  arrangeImageAndText(slide);
 }
+
+// Reserve a column for images when generated content uses the default full-width text boxes.
+export function arrangeImageAndText(slide) {
+  const images = slide.elements.filter(element => element.type === 'image');
+  const firstText = slide.elements.find(element => element.type === 'text');
+  const body = slide.elements.filter(element => element.type === 'text' && element.role !== 'title' && !(slide.imported && element === firstText));
+  if (!images.length || !body.length) return;
+  const image = images[images.length - 1];
+  const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  if (!body.some(element => intersects(element, image))) return;
+  Object.assign(image, { x: .57, y: .29, w: .35, h: .53 });
+  const step = .66 / body.length;
+  body.forEach((element, index) => Object.assign(element, {
+    x: .08, y: .27 + index * step, w: .43, h: Math.min(.11, step - .012),
+    fontSize: Math.min(element.fontSize || 19, 20)
+  }));
+}
+
+export function elementLayer(element) { return element.type === 'shape' ? 0 : element.type === 'image' ? 1 : 2; }
 
 function applyGeneratedStyle(element, style) {
   if (!style || typeof style !== 'object' || Array.isArray(style)) throw new Error('AI 文字样式无效');
@@ -199,7 +222,7 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
       slide.addShape(shape.rect, { x: 0, y: 0, w: 13.333, h: 7.5, line: { color: '000000', transparency: 100 }, fill: { color: '000000', transparency: 38 } });
     }
     if (data.elements) {
-      for (const element of [...data.elements].sort((a, b) => (a.type === 'shape' ? 0 : 1) - (b.type === 'shape' ? 0 : 1))) {
+      for (const element of (data.imported ? data.elements : [...data.elements].sort((a, b) => elementLayer(a) - elementLayer(b)))) {
         const x = element.x * 13.333, y = element.y * 7.5, w = element.w * 13.333, h = element.h * 7.5;
         if (element.type === 'image') {
           slide.addImage({ data: element.data, x, y, w, h });
