@@ -289,7 +289,7 @@ function snapshotConversation() {
     updatedAt: Date.now(),
     deck: structuredClone(deck), sources: structuredClone(sources), messages,
     chatTurns: structuredClone(chatTurns), currentTopic, selected, selectedTemplateId,
-    theme: $('style').value, audience: $('audience').value, count: $('count').value, language: $('language').value,
+    theme: $('style').value, audience: $('audience').value, language: $('language').value,
     calls, tokens, quota, draft: $('chat-input').value
   };
 }
@@ -363,7 +363,7 @@ function restoreConversation(session) {
   selected = Math.min(session.selected || 0, Math.max(0, deck.length - 1)); selectedElement = null;
   selectedTemplateId = allTemplates().some(template => template.id === session.selectedTemplateId) ? session.selectedTemplateId : BUILTIN_TEMPLATES[0].id;
   $('style').value = session.theme in THEMES ? session.theme : 'anna';
-  $('audience').value = session.audience || '普通听众'; $('count').value = session.count || 5; $('language').value = session.language || 'zh-CN';
+  $('audience').value = session.audience || '普通听众'; $('language').value = session.language || 'zh-CN';
   calls = session.calls || 0; tokens = session.tokens || 0; quota = session.quota || 0;
   $('chat-history').replaceChildren();
   for (const message of session.messages || []) appendChat(message.text, message.who);
@@ -583,8 +583,8 @@ $('chat-form').addEventListener('submit', async event => {
   calls++;
   try {
     const summary = deck.map((slide, index) => ({ slide: index, layout: slide.layout, backgroundColor: slide.backgroundColor || null, elements: slide.elements.map(x => ({ id: x.id, type: x.type, text: x.type === 'text' ? x.text.slice(0, 240) : undefined, fontFace: x.fontFace, fontSize: x.fontSize, color: x.color, bold: x.bold, shape: x.shape, fillColor: x.fillColor })) }));
-    const context = `当前共有${deck.length}页，最多12页。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
-    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。操作最多12个。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout)。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。总页数不超过12。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
+    const context = `当前共有${deck.length}页。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
+    const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout)。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
     const response = await anna.llm.complete({ messages: [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], maxTokens: addingPages ? 1800 : 1200, thinking: false });
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
@@ -613,9 +613,8 @@ $('chat-form').addEventListener('submit', async event => {
 
 async function generateDeck(topic) {
   const audience = $('audience').value.trim();
-  const count = Number($('count').value);
   const sourceContext = buildSourceContext(sources);
-  if (!topic || topic.length > 400 || !audience || !Number.isInteger(count) || count < 2 || count > 12) { $('status').textContent = '请输入生成要求、目标受众，并选择 2–12 页。'; $('options-dialog').showModal(); return; }
+  if (!topic || topic.length > 400 || !audience) { $('status').textContent = '请输入生成要求和目标受众。'; $('options-dialog').showModal(); return; }
   appendChat(sources.length ? `${topic}\n📎 ${sources.length} 份资料` : topic, 'user'); $('chat-input').value = '';
   const pending = appendChat('正在生成演示文稿…', 'assistant');
   $('chat-send').disabled = true;
@@ -625,19 +624,19 @@ async function generateDeck(topic) {
   try {
     const sourceInstruction = sourceContext.text ? `${sourceContext.text}\n` : '';
     const response = await anna.llm.complete({
-      messages: [{ role: 'user', content: { type: 'text', text: `${sourceInstruction}请为主题“${topic}”生成面向“${audience}”的${count}页演示文稿。语言：${$('language').value}。只返回 JSON 对象，格式为 {"slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。恰好 ${count} 页，每页不超过 5 个要点。layout 可用 cover、bullets、columns、comparison、process、summary；第一页 cover，末页 summary。不要虚构统计数字、研究结论或引用。` } }],
-      maxTokens: 2400,
+      messages: [{ role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”生成面向“${audience}”的演示文稿。语言：${$('language').value}。如果用户明确要求页数，严格按该页数；如果没有指定页数，根据主题和资料内容自行决定合适的页数，不使用固定默认值。只返回 JSON 对象，格式为 {"slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。每页不超过 5 个要点。layout 可用 cover、bullets、columns、comparison、process、summary；多页时第一页 cover，末页 summary；只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }],
+      maxTokens: 4000,
       thinking: false
     });
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
     tokens += reply.usage?.totalTokens || 0;
     quota += reply._meta?.quotaConsumed || 0;
-    if (reply.stopReason === 'maxTokens') throw new Error('生成内容被截断，请减少页数后重试');
+    if (reply.stopReason === 'maxTokens') throw new Error('生成内容被截断，请缩短要求或分批生成后手动重试');
     const raw = reply.content?.text;
     if (typeof raw !== 'string') throw new Error('AI 未返回文本');
     const json = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-    deck = normalizeSlides(JSON.parse(json), count);
+    deck = normalizeSlides(JSON.parse(json));
     deck = applyTemplate(deck, selectedTemplate());
     $('style').value = selectedTemplate().theme;
     currentTopic = topic;

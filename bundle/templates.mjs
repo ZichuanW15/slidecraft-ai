@@ -31,7 +31,7 @@ function validateDecoration(element) {
 
 export function validateTemplate(value) {
   if (!value || value.version !== 1 || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80 || !Object.hasOwn(THEMES, value.theme)) throw new Error('模板名称或主题无效');
-  if (!Array.isArray(value.slides) || value.slides.length < 2 || value.slides.length > 12) throw new Error('模板需要 2–12 页版式');
+  if (!Array.isArray(value.slides) || !value.slides.length) throw new Error('模板至少需要一页版式');
   return {
     version: 1,
     id: typeof value.id === 'string' && value.id.length <= 100 ? value.id : crypto.randomUUID(),
@@ -68,7 +68,7 @@ export const BUILTIN_TEMPLATES = [
 ];
 
 export function captureTemplate(slides, name, theme) {
-  if (!Array.isArray(slides) || slides.length < 2 || slides.length > 12) throw new Error('请先生成 2–12 页演示文稿');
+  if (!Array.isArray(slides) || !slides.length) throw new Error('请先生成演示文稿');
   const captured = slides.map(slide => {
     const elements = slide.elements || defaultElements(slide);
     const title = elements.find(element => element.id === 'title') || defaultElements(slide)[0];
@@ -123,8 +123,8 @@ export async function importPptxTemplate(file, zipLibrary, theme = 'anna') {
   const slideWidth = Number(size?.[1]) || 12192000;
   const slideHeight = Number(size?.[2]) || 6858000;
   const names = Object.keys(zip.files).filter(name => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-    .sort((a, b) => Number(a.match(/slide(\d+)/)[1]) - Number(b.match(/slide(\d+)/)[1])).slice(0, 12);
-  if (names.length < 2) throw new Error('PPTX 模板需要至少 2 页');
+    .sort((a, b) => Number(a.match(/slide(\d+)/)[1]) - Number(b.match(/slide(\d+)/)[1]));
+  if (!names.length) throw new Error('PPTX 模板至少需要一页');
   const slides = [];
   for (const [index, name] of names.entries()) {
     const xml = await zip.file(name).async('string');

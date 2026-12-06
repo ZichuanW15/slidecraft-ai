@@ -7,9 +7,18 @@ import fs from 'node:fs';
 import { normalizeSlides, syncElements, createPresentation, LAYOUTS, THEMES } from '../bundle/presentation.mjs';
 
 test('rejects malformed or unexpected AI output', () => {
-  assert.throws(() => normalizeSlides({ slides: [] }, 2));
-  assert.throws(() => normalizeSlides({ slides: [{ title: 'A', bullets: [] }, { title: 'B', bullets: [] }] }, 3));
+  assert.throws(() => normalizeSlides({ slides: [] }));
   assert.throws(() => normalizeSlides({ slides: [{ title: 'A', bullets: ['x'.repeat(241)] }, { title: 'B', bullets: [] }] }, 2));
+});
+
+test('accepts a one-page deck and more than twelve pages', async () => {
+  const single = normalizeSlides({ slides: [{ title: 'One page', bullets: ['Only point'] }] });
+  assert.equal(single.length, 1);
+  assert.equal(single[0].layout, 'cover');
+  single.forEach(slide => syncElements(slide, true));
+  const zip = await JSZip.loadAsync(await createPresentation(PptxGenJS, single).write({ outputType: 'nodebuffer' }));
+  assert.equal(Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/.test(path)).length, 1);
+  assert.equal(normalizeSlides({ slides: Array.from({ length: 13 }, (_, n) => ({ title: `Page ${n + 1}`, bullets: [] })) }).length, 13);
 });
 
 test('free-positioned text and image are included in editable PPTX', async () => {

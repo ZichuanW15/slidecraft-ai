@@ -65,9 +65,10 @@ test('AI can insert three source summary slides after page four', () => {
   assert.equal(original.length, 5);
 });
 
-test('inserting beyond the page limit leaves the original deck unchanged', () => {
+test('AI can insert beyond the former twelve-page limit', () => {
   const original = sample();
   const operations = Array.from({ length: 11 }, (_, n) => ({ action: 'add_slide', after: n + 1, title: `Added ${n}`, bullets: [] }));
-  assert.throws(() => applyEditPlan(original, { message: 'Too many', operations }), /最多 12 页/);
+  const result = applyEditPlan(original, { message: 'Added', operations });
+  assert.equal(result.slides.length, 13);
   assert.equal(original.length, 2);
 });

@@ -1,12 +1,11 @@
 import { LAYOUTS, FONT_FACES, SHAPE_TYPES, normalizeBackgroundColor, normalizeStyleColor, syncElements } from './presentation.mjs';
 
 export function applyEditPlan(slides, plan, idFactory = () => crypto.randomUUID()) {
-  if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations) || plan.operations.length > 12) throw new Error('AI 修改方案格式无效');
+  if (!plan || typeof plan.message !== 'string' || !Array.isArray(plan.operations)) throw new Error('AI 修改方案格式无效');
   const next = slides.map(slide => ({ ...slide, bullets: [...slide.bullets], elements: slide.elements.map(element => ({ ...element })) }));
   let focusSlide = null;
   for (const op of plan.operations) {
     if (op.action === 'add_slide' || op.action === 'insert_slide') {
-      if (next.length >= 12) throw new Error('演示文稿最多 12 页，无法继续新增');
       if (!Number.isInteger(op.after) || op.after < -1 || op.after >= next.length) throw new Error('AI 指定了不存在的插入位置');
       if (typeof op.title !== 'string' || !op.title.trim() || op.title.length > 160 || !Array.isArray(op.bullets) || op.bullets.length > 8 || op.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error('新增页面内容无效');
       const added = { title: op.title.trim(), bullets: op.bullets.map(x => x.trim()).filter(Boolean), layout: LAYOUTS.includes(op.layout) ? op.layout : 'bullets' };

@@ -27,9 +27,8 @@ export function slideColors(slide, themeKey = 'anna') {
   return { bg, ink, muted: ink, custom: true };
 }
 
-export function normalizeSlides(value, requestedCount) {
-  if (!value || !Array.isArray(value.slides) || value.slides.length < 2 || value.slides.length > 12) throw new Error('AI 返回的页面数量无效');
-  if (requestedCount && value.slides.length !== requestedCount) throw new Error(`AI 返回 ${value.slides.length} 页，预期 ${requestedCount} 页`);
+export function normalizeSlides(value) {
+  if (!value || !Array.isArray(value.slides) || !value.slides.length) throw new Error('AI 未返回幻灯片页面');
   return value.slides.map((slide, index) => {
     if (!slide || typeof slide.title !== 'string' || !slide.title.trim() || slide.title.length > 160 || !Array.isArray(slide.bullets) || slide.bullets.length > 8 || slide.bullets.some(x => typeof x !== 'string' || x.length > 240)) throw new Error(`第 ${index + 1} 页格式无效`);
     const fallback = index === 0 ? 'cover' : index === value.slides.length - 1 ? 'summary' : ['bullets', 'columns', 'comparison', 'process'][(index - 1) % 4];

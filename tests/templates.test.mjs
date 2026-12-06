@@ -49,6 +49,13 @@ test('built-in and imported JSON templates validate and persist', () => {
   assert.throws(() => importJsonTemplate('{"name":"broken"}'), /模板/);
 });
 
+test('one-page decks can be saved and reused as templates', () => {
+  const single = [deck()[0]];
+  const template = captureTemplate(single, '单页模板', 'anna');
+  assert.equal(template.slides.length, 1);
+  assert.equal(applyTemplate(single, template).length, 1);
+});
+
 test('recognizes a chat request to save the current template locally', () => {
   assert.equal(isSaveTemplateCommand('帮我存进template库里面'), true);
   assert.equal(isSaveTemplateCommand('把这套版式保存到模板库'), true);
