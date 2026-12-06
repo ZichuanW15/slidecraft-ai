@@ -1,8 +1,9 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
 import { normalizeSlides, syncElements, slideColors, THEMES, createPresentation, FONT_FACES, DEFAULT_FONT } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
-import { extractSource, MAX_SOURCE_CHARS } from './source-extract.mjs';
-import { buildSourceContext, MAX_ATTACHMENTS, MAX_CONTEXT_CHARS } from './source-context.mjs';
+import { MAX_SOURCE_CHARS } from './source-extract.mjs';
+import { buildSourceContext, MAX_ATTACHMENTS } from './source-context.mjs';
+import { uploadSourceFile, completeWithSources } from './file-source.mjs';
 import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, captureTemplate, applyTemplate, importJsonTemplate, importPptxTemplate, isSaveTemplateCommand } from './templates.mjs';
 import { createSessionStore, migrateLegacyHistory } from './session-store.mjs';
 
@@ -481,8 +482,8 @@ function updateChatMode() {
 }
 function updateSourceCount() {
   $('source-count').hidden = !sources.length;
-  const total = sources.reduce((sum, source) => sum + source.text.trim().length, 0);
-  $('source-count').textContent = `${sources.length} 份资料 · ${total} 字；每次最多发送 ${MAX_CONTEXT_CHARS} 字${total > MAX_CONTEXT_CHARS ? '，超出部分会平均截取' : ''}`;
+  const legacyChars = sources.reduce((sum, source) => sum + (source.text?.trim().length || 0), 0);
+  $('source-count').textContent = `${sources.length} 份原文件${legacyChars ? ` · 旧版资料 ${legacyChars} 字` : ''}`;
 }
 function renderSources() {
   const list = $('source-list');
@@ -491,25 +492,26 @@ function renderSources() {
     const details = document.createElement('details');
     details.className = 'source-item';
     const summary = document.createElement('summary');
-    summary.textContent = `${source.name}${source.truncated ? '（已截取）' : ''}`;
-    const label = document.createElement('label');
-    label.textContent = '提取的文字（可修改）';
-    const field = document.createElement('textarea');
-    field.value = source.text;
-    field.maxLength = MAX_SOURCE_CHARS;
-    field.rows = 5;
-    field.setAttribute('aria-label', `${source.name} 的提取文字`);
-    field.addEventListener('input', () => { source.text = field.value; updateSourceCount(); schedulePersist(); });
+    summary.textContent = `${source.name}${source.truncated ? '（旧版文字已截取）' : ''}`;
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.textContent = '移除这份资料';
+    remove.textContent = '不再发送此文件';
     remove.addEventListener('click', () => {
       sources.splice(sources.indexOf(source), 1);
       renderSources();
       $('status').textContent = `已移除 ${source.name}。`;
       schedulePersist();
     });
-    details.append(summary, label, field, remove);
+    details.append(summary);
+    if (source.r2Key) details.append(item('原文件已添加。发送指令时由 Anna AI 读取文件。', 'source-info'));
+    else {
+      const label = document.createElement('label'); label.textContent = '旧版提取文字（可修改）';
+      const field = document.createElement('textarea'); field.value = source.text || ''; field.maxLength = MAX_SOURCE_CHARS; field.rows = 5;
+      field.setAttribute('aria-label', `${source.name} 的旧版提取文字`);
+      field.addEventListener('input', () => { source.text = field.value; updateSourceCount(); schedulePersist(); });
+      details.append(label, field);
+    }
+    details.append(remove);
     list.append(details);
   }
   updateSourceCount();
@@ -524,14 +526,14 @@ $('source-file').addEventListener('change', async event => {
   try {
     for (const file of files) {
       if (sources.length >= MAX_ATTACHMENTS) { errors.push(`最多添加 ${MAX_ATTACHMENTS} 份资料`); break; }
-      $('status').textContent = `正在本地读取 ${file.name}…`;
+      $('status').textContent = `正在添加原文件 ${file.name}…`;
       try {
-        sources.push({ ...await extractSource(file), id: crypto.randomUUID() });
+        sources.push({ ...await uploadSourceFile(file, anna?.upload), id: crypto.randomUUID() });
         added++;
         renderSources();
       } catch (error) { errors.push(`${file.name}：${error.message}`); }
     }
-    $('status').textContent = `${added ? `已添加 ${added} 份资料。` : ''}${errors.length ? ` ${errors.join('；')}` : '可检查文字后发送指令。'}`;
+    $('status').textContent = `${added ? `已添加 ${added} 份原文件。` : ''}${errors.length ? ` ${errors.join('；')}` : '发送指令时 Anna AI 会读取这些文件。'}`;
     if (added) schedulePersist();
   } finally { $('source-file').disabled = false; }
 });
@@ -568,7 +570,7 @@ $('chat-form').addEventListener('submit', async event => {
     schedulePersist();
     return;
   }
-  if (sources.some(source => !source.text.trim())) { $('status').textContent = '有资料的文字为空，请修改或移除后再发送。'; return; }
+  if (sources.some(source => !source.r2Key && !source.text?.trim())) { $('status').textContent = '旧版资料文字为空，请修改或移除后再发送。'; return; }
   if (!deck.length) { await generateDeck(instruction); return; }
   const sourceContext = buildSourceContext(sources);
   appendChat(sources.length ? `${instruction}\n📎 ${sources.length} 份资料` : instruction, 'user'); $('chat-input').value = '';
@@ -581,7 +583,7 @@ $('chat-form').addEventListener('submit', async event => {
     const context = `当前视觉主题为${theme()}，共有${deck.length}页。当前演示文稿：${JSON.stringify(summary)}\n近期对话：${JSON.stringify(chatTurns.slice(-4))}${sourceContext.text ? `\n${sourceContext.text}` : ''}`;
     const request = `AI编辑指令：${instruction}\n只返回 JSON：{"message":"你做了什么","operations":[{"action":"add_slide","after":3,"title":"新页标题","bullets":["要点"],"layout":"bullets"}]}。action 可用 set_text(id,text)、add_text(text)、delete_element(id)、set_layout(layout)、set_background(color)、set_theme(theme)、set_text_style(id,fontFace?,fontSize?,color?,bold?)、add_shape(shape,color)、set_shape_style(id,shape?,color?)、add_slide(after,title,bullets,layout)。视觉主题用 set_theme，theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫），该操作不需要 slide。已有页面用 slide 索引，从0开始；新增页面必须用 add_slide，after 是插入位置前一页的索引，例如在第4页后插入，after=3。连续插入3页依次用 after=3、4、5；不要用不存在的 slide 索引代替新增。shape 只能是 rect、roundRect、ellipse；fontFace 只能是 Microsoft YaHei、Arial、SimSun、KaiTi；fontSize 范围 10–60。颜色用 #RRGGBB。只修改用户要求的内容；根据资料总结，不要添加虚假数据。`;
     const addingPages = /(?:加|新增|插入|增加|添加|扩展).{0,30}(?:页|张)|(?:页|张).{0,15}(?:加|新增|插入|增加|添加)/.test(instruction);
-    const response = await anna.llm.complete({ messages: [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], maxTokens: addingPages ? 1800 : 1200, thinking: false });
+    const response = await completeWithSources(anna, sources, [{ role: 'user', content: { type: 'text', text: context } }, { role: 'user', content: { type: 'text', text: request } }], addingPages ? 1800 : 1200);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
     tokens += reply.usage?.totalTokens || 0;
@@ -617,11 +619,9 @@ async function generateDeck(topic) {
   calls++;
   try {
     const sourceInstruction = sourceContext.text ? `${sourceContext.text}\n` : '';
-    const response = await anna.llm.complete({
-      messages: [{ role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }],
-      maxTokens: 4000,
-      thinking: false
-    });
+    const response = await completeWithSources(anna, sources, [
+      { role: 'user', content: { type: 'text', text: `${sourceInstruction}请根据用户要求“${topic}”制作演示文稿。请直接阅读附件原文件，保留其中准确的事实、结构和关键图表信息。由你根据用户要求和资料决定目标受众、语言、页数、视觉主题和每页排版；用户明确指定的条件必须遵守，未指定页数时按内容选择。只返回 JSON 对象，格式为 {"theme":"anna","slides":[{"title":"标题","bullets":["要点"],"layout":"bullets"}]}。theme 只能是 anna（暖光）、midnight（深海）、violet（暮紫）；layout 可用 cover、bullets、columns、comparison、process、summary。每页不超过 5 个要点；多页时第一页适合作封面、末页适合作总结，只有一页时用 cover。不要虚构统计数字、研究结论或引用。` } }
+    ], 4000);
     if (response?.ok === false) throw new Error(response.error?.message || response.error?.code || 'Anna 调用失败');
     const reply = response?.result ?? response;
     tokens += reply.usage?.totalTokens || 0;

@@ -4,6 +4,7 @@
   "tags": ["presentation", "productivity"],
   "ui": {
     "bundle": { "format": "static-spa", "entry": "index.html" },
+    "host_api": { "conversation": true },
     "views": [{ "name": "main", "title": "SlideCraft AI", "default": true, "default_size": { "w": 1100, "h": 760 }, "min_size": { "w": 760, "h": 520 } }]
   }
 }
