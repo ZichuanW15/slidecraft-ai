@@ -7,6 +7,14 @@ import { BUILTIN_TEMPLATES, loadTemplates, saveTemplates, captureTemplate, apply
 import { createSessionStore, migrateLegacyHistory } from './session-store.mjs';
 
 const $ = id => document.getElementById(id);
+let statusTimer;
+new MutationObserver(() => {
+  const status = $('status');
+  const message = status.textContent.trim();
+  clearTimeout(statusTimer);
+  status.hidden = !message || /^(输入主题并发送|已恢复上次作品)/.test(message);
+  if (!status.hidden) statusTimer = setTimeout(() => { status.hidden = true; }, 6000);
+}).observe($('status'), { childList: true, subtree: true, characterData: true });
 let anna;
 let deck = [];
 let selected = 0;
@@ -494,7 +502,7 @@ $('source-file').addEventListener('change', async event => {
         renderSources();
       } catch (error) { errors.push(`${file.name}：${error.message}`); }
     }
-    $('status').textContent = `${added ? `已添加 ${added} 份资料。` : ''}${errors.length ? ` ${errors.join('；')}` : '可检查文字后发送指令。'}上传本身未调用 AI。`;
+    $('status').textContent = `${added ? `已添加 ${added} 份资料。` : ''}${errors.length ? ` ${errors.join('；')}` : '可检查文字后发送指令。'}`;
     if (added) schedulePersist();
   } finally { $('source-file').disabled = false; }
 });
