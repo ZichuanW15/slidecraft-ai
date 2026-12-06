@@ -20,3 +20,4 @@
 .history-row .delete-history-button{flex:none;background:transparent;color:#a85045;box-shadow:none;padding:7px;font-size:11px}.history-row .delete-history-button:hover{background:#fde8e3}
 .canvas-file-actions{display:flex;align-items:center;gap:8px}.canvas-file-actions button{white-space:nowrap}@media(max-width:700px){.canvas-toolbar{gap:8px}.canvas-file-actions{gap:5px}}
 .history-row:has(.history-delete-prompt){flex-wrap:wrap;padding:8px;gap:6px}.history-delete-prompt{flex-basis:100%;font-size:11px;color:#9b4435;overflow-wrap:anywhere}.history-row .delete-history-confirm,.history-row .delete-history-cancel{font-size:11px;padding:6px 8px;box-shadow:none}.history-row .delete-history-confirm{background:#b94d38;color:#fff}.history-row .delete-history-cancel{background:#f6f2ee;color:#555}
+.canvas-element.image-caption{background:#171717ba!important;border-radius:8px;text-shadow:0 1px 2px #0008}.canvas-element.image-caption.selected{border-color:#e66e36}

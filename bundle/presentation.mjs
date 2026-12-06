@@ -53,6 +53,7 @@ export function arrangeImageAndText(slide) {
 }
 
 export function elementLayer(element) { return element.type === 'shape' ? 0 : element.type === 'image' ? 1 : 2; }
+export function hasImageCaptionCard(slide, element) { return !!slide.backgroundImage?.data && !slide.imported && element.type === 'text' && element.role !== 'title'; }
 
 function applyGeneratedStyle(element, style) {
   if (!style || typeof style !== 'object' || Array.isArray(style)) throw new Error('AI 文字样式无效');
@@ -239,7 +240,9 @@ export function createPresentation(PptxGenJS, slides, themeKey = 'anna') {
           const fill = /^[0-9a-f]{6}$/i.test(element.fillColor || '') ? element.fillColor : theme.accent;
           slide.addShape(shape[shapeName], { x, y, w, h, rectRadius: 0.08, line: { color: fill, transparency: 100 }, fill: { color: fill } });
         } else if (element.type === 'text') {
-          if (element.role === 'bullet') {
+          if (hasImageCaptionCard(data, element)) {
+            slide.addShape(shape.roundRect, { x, y, w, h, rectRadius: 0.08, line: { color: '171717', transparency: 100 }, fill: { color: '171717', transparency: 27 } });
+          } else if (element.role === 'bullet') {
             const fill = colors.custom
               ? { color: colors.ink === 'FFFFFF' ? 'FFFFFF' : '000000', transparency: colors.ink === 'FFFFFF' ? 84 : 91 }
               : { color: theme.soft };

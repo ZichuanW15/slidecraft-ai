@@ -1,5 +1,5 @@
 ﻿import { AnnaAppRuntime } from '/static/anna-apps/_sdk/latest/index.js';
-import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT, addSourceImage, imageFromSource, elementLayer } from './presentation.mjs';
+import { normalizeSlides, syncElements, slideColors, THEMES, FONT_FACES, DEFAULT_FONT, addSourceImage, imageFromSource, elementLayer, hasImageCaptionCard } from './presentation.mjs';
 import { applyEditPlan } from './ai-edit.mjs';
 import { MAX_SOURCE_CHARS } from './source-extract.mjs';
 import { buildSourceContext, MAX_ATTACHMENTS } from './source-context.mjs';
@@ -84,13 +84,21 @@ function renderPreview() {
       node.style.borderRadius = element.shape === 'ellipse' ? '50%' : element.shape === 'roundRect' ? '8px' : '0';
     } else {
       node.textContent = element.text;
+      if (hasImageCaptionCard(slide, element)) node.classList.add('image-caption');
       node.style.fontSize = `${(element.fontSize || 19) * canvasWidth / 960}px`;
       node.style.fontFamily = FONT_FACES.includes(element.fontFace) ? element.fontFace : DEFAULT_FONT;
       node.style.color = `#${element.color || (element.role === 'bullet' && slide.layout === 'cover' ? colors.muted : colors.ink)}`;
       node.style.fontWeight = element.bold ? '700' : '400';
     }
-    if (element.id === selectedElement) node.append(item('', 'resize-handle'));
     root.append(node);
+    if (element.type === 'text' && root.clientHeight && node.scrollHeight > node.clientHeight + 2) {
+      const needed = Math.min(.96, (node.scrollHeight + 4) / root.clientHeight);
+      element.h = Math.max(element.h, needed);
+      element.y = Math.max(.02, Math.min(element.y, .98 - element.h));
+      node.style.top = `${element.y * 100}%`;
+      node.style.height = `${element.h * 100}%`;
+    }
+    if (element.id === selectedElement) node.append(item('', 'resize-handle'));
   }
   $('slide-label').textContent = `${selected + 1} / ${deck.length} · ${labels[slide.layout]}`;
 }

@@ -4,7 +4,7 @@ import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { normalizeSlides, syncElements, createPresentation, LAYOUTS, THEMES } from '../bundle/presentation.mjs';
+import { normalizeSlides, syncElements, createPresentation, LAYOUTS, THEMES, hasImageCaptionCard } from '../bundle/presentation.mjs';
 
 test('rejects malformed or unexpected AI output', () => {
   assert.throws(() => normalizeSlides({ slides: [] }));
@@ -67,6 +67,8 @@ test('uploaded image is rendered into generated PPTX as background and movable p
   const xml = await zip.files['ppt/slides/slide1.xml'].async('string');
   assert.equal((xml.match(/<a:blip /g) || []).length, 2);
   assert.match(xml, /Picture cover/);
+  assert.equal(hasImageCaptionCard(slides[0], slides[0].elements.find(element => element.role === 'bullet')), true);
+  assert.match(xml, /171717/);
   assert.ok(Object.keys(zip.files).some(path => path.startsWith('ppt/media/')));
   assert.throws(() => normalizeSlides({ slides: [{ title: 'Bad', bullets: [], images: [{ sourceIndex: 1 }] }] }, source), /不存在的图片资料/);
 });
